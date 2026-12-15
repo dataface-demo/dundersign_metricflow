@@ -1,0 +1,46 @@
+{% macro notice(home, source) -%}
+<style>
+.snapshot-notice { box-sizing: border-box; padding: 16px 24px; background: #f5f5f0; color: #20251f; border-bottom: 1px solid #d9ddd3; font: 14px/1.5 system-ui, sans-serif; }
+.snapshot-notice a { color: #24593c; text-decoration: underline; }
+.snapshot-notice p { margin: 4px 0 0; }
+a[aria-disabled="true"] { pointer-events: none; cursor: default; opacity: .6; }
+</style>
+<aside class="snapshot-notice" aria-label="About these snapshots">
+  <strong>Static snapshots of Dundersign on the dbt Semantic Layer.</strong>
+  {% if home %}<a href="{{ home }}">All boards</a> · {% endif %}<a href="{{ source }}#run-locally">Run locally</a> · <a href="{{ source }}">Source and metric definitions</a>
+  <p>These pages show saved query results. Filters and query-dependent drill links are disabled. Clone the project to rerun queries, change filters, or edit a metric.</p>
+</aside>
+{%- endmacro %}
+{% if boards is defined -%}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dundersign on the dbt Semantic Layer</title>
+  <meta name="description" content="51 public dbt Charts board snapshots, backed by MetricFlow 2 semantic SQL and synthetic Dundersign data.">
+  <style>
+    body { margin: 0; color: #20251f; background: #fffefa; font: 16px/1.6 system-ui, sans-serif; }
+    main { max-width: 1100px; margin: 56px auto; padding: 0 24px; }
+    h1 { max-width: 780px; font-size: clamp(30px, 5vw, 52px); line-height: 1.1; letter-spacing: -.035em; }
+    .intro { max-width: 720px; color: #535b50; }
+    ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 0 32px; }
+    li { padding: 16px 0; border-top: 1px solid #dde1d6; }
+    li a { color: #24593c; font-weight: 600; }
+    small { display: block; color: #687163; }
+  </style>
+</head>
+<body>
+{{ notice('', source) }}
+<main>
+  <h1>Dundersign on the dbt Semantic Layer</h1>
+  <p class="intro">A fictional document-signing business, from revenue and product adoption to support and recruiting. Explore {{ boards|length }} board snapshots. The charts use queries compiled through MetricFlow 2. The warehouse, dbt models, semantic definitions, and board YAML are open source.</p>
+  <ul>
+  {% for board in boards %}<li><a href="{{ board.url }}">{{ board.title }}</a><small>{{ board.group if board.group != '.' else 'Start here' }}</small></li>{% endfor %}
+  </ul>
+</main>
+</body>
+</html>
+{% else -%}
+{{ notice(home, source) }}
+{%- endif %}

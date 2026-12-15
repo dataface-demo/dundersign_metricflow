@@ -10,18 +10,21 @@ plus two focused MetricFlow examples. All data is synthetic. The DuckDB warehous
 dbt models, semantic definitions, and boards are included; no warehouse account or
 hosted dbt subscription is required to run the example.
 
-## Explore the public boards
-
-[Open the live Dundersign demo](https://dbtcharts.com/showcase/dundersign-semantic-layer/)
-without signing in, or jump straight to:
-
-- [Executive overview](https://dbtcharts.com/showcase/dundersign-semantic-layer/d/executive/overview/state-of-business)
-- [Billing and collections](https://dbtcharts.com/showcase/dundersign-semantic-layer/d/billing)
-- [Sales](https://dbtcharts.com/showcase/dundersign-semantic-layer/d/sales)
-
 MetricFlow 2 is an alpha. This example uses its `metricflow-sql` compiler in process,
 then executes the compiled SQL against DuckDB. It does not connect to the hosted dbt
 Semantic Layer API.
+
+## Explore the public boards
+
+[Browse all 51 rendered boards](https://dataface-demo.github.io/dundersign_metricflow/)
+without signing in, or jump straight to:
+
+- [Executive overview](https://dataface-demo.github.io/dundersign_metricflow/executive/overview/state-of-business.html)
+- [Billing and collections](https://dataface-demo.github.io/dundersign_metricflow/billing.html)
+- [Sales](https://dataface-demo.github.io/dundersign_metricflow/sales.html)
+
+These are public snapshots of the semantic queries' results. Run the project locally
+to change filters, query the data, or edit the semantic definitions.
 
 ## Run locally
 
@@ -44,6 +47,17 @@ Render one board as a standalone HTML file:
 ```bash
 DO_NOT_TRACK=1 uv run --no-project dct render charts/billing.yml --output billing.html
 ```
+
+Build the complete public snapshot gallery from fresh query results:
+
+```bash
+DO_NOT_TRACK=1 uv run --no-project python scripts/build_site.py /tmp/dundersign-site
+```
+
+The output is a static site ready for GitHub Pages or another static host. Its board
+links work across folders; query-dependent links are disabled and each page explains
+how to run the project locally. Use a new output directory for each publication so
+removed boards do not survive from an earlier build.
 
 ## How it works
 
