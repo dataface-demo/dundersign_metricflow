@@ -1,0 +1,231 @@
+title: Sessions & Engagement
+notes: >
+  How actively customers use Dundersign week to week: session rhythm by day
+  and week, the long-run growth in active users, and where sessions come from.
+
+variables:
+  date_range:
+    input: daterange
+  device_type:
+    input: multiselect
+    options:
+      static: [desktop, mobile, tablet]
+
+  # Clicking a Country cell in the table below filters it to that country.
+  country:
+    input: multiselect
+    options:
+      query: country_options
+      column: country
+
+queries:
+  country_options:
+    sql: |
+      SELECT DISTINCT country
+      FROM main.sessions
+      ORDER BY 1
+  kpis:
+    sql: |
+      SELECT
+        AGG(total_sessions) AS total_sessions,
+        AGG(avg_daily_active_users) AS avg_daily_active_users,
+        AGG(avg_session_minutes_metric) AS avg_session_minutes,
+        AGG(avg_pages_per_session) AS avg_pages_per_session
+      FROM main_serving.daily_metrics
+      WHERE
+        {{ filter_date_range('date', date_range) }}
+
+  activity_heatmap:
+    sql: |
+      WITH bounds AS (
+        SELECT
+          AGG(last_date) AS max_date
+        FROM main_serving.daily_metrics
+      )
+      SELECT
+        DATE_TRUNC('WEEK', date) AS week_start,
+        ISODOW(date) || ' ' || LEFT(DAYNAME(date), 3) AS weekday,
+        CAST(SUM(sessions) AS DOUBLE) AS session_count
+      FROM main_serving.daily_metrics, bounds
+      WHERE
+        date > bounds.max_date - INTERVAL '16' WEEK AND {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1,
+        2
+      ORDER BY
+        1,
+        2
+
+  active_users_monthly:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        AGG(avg_daily_active_users) AS avg_active_users
+      FROM main_serving.daily_metrics
+      WHERE
+        {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  session_minutes_monthly:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        AGG(avg_session_minutes_metric) AS avg_session_minutes
+      FROM main_serving.daily_metrics
+      WHERE
+        {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  device_mix:
+    sql: |
+      SELECT
+        device_type,
+        AGG(session_count) AS session_count
+      FROM main.sessions
+      WHERE
+        {{ filter_date_range('started_at', date_range) }} AND {{ filter('device_type', device_type) }}
+      GROUP BY
+        device_type
+      ORDER BY
+        session_count DESC
+
+  country_detail:
+    sql: |
+      SELECT
+        country,
+        AGG(session_count) AS sessions,
+        AGG(avg_duration_minutes) AS avg_duration_minutes,
+        AGG(avg_pages_viewed) AS avg_pages_viewed
+      FROM main.sessions
+      WHERE
+        {{ filter_date_range('started_at', date_range) }} AND {{ filter('device_type', device_type) }} AND {{ filter('country', country) }}
+      GROUP BY
+        country
+      ORDER BY
+        sessions DESC
+      LIMIT 8
+
+charts:
+  k_total_sessions:
+    label: Total Sessions
+    query: kpis
+    type: kpi
+    value: total_sessions
+    style:
+      value:
+        format: integer
+
+  k_active_users:
+    label: Avg Daily Active Users
+    query: kpis
+    type: kpi
+    value: avg_daily_active_users
+    style:
+      value:
+        format: integer
+
+  k_session_minutes:
+    label: Avg Session (min)
+    query: kpis
+    type: kpi
+    value: avg_session_minutes
+
+  k_pages_per_session:
+    label: Avg Pages / Session
+    query: kpis
+    type: kpi
+    value: avg_pages_per_session
+
+  activity_heatmap:
+    title: Weekly Activity Rhythm
+    subtitle: Sessions by day of week, last 16 weeks
+    query: activity_heatmap
+    type: heatmap
+    x: week_start
+    y: weekday
+    color: session_count
+    x_label: Week Of
+    y_label: Weekday
+
+  active_users_area:
+    title: Active Users by Month
+    subtitle: Full data window, month by month
+    query: active_users_monthly
+    type: area
+    x: month
+    y: avg_active_users
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  session_minutes_line:
+    title: Avg Session Length
+    query: session_minutes_monthly
+    type: line
+    x: month
+    y: avg_session_minutes
+
+  device_mix_pie:
+    title: Sessions by Device
+    query: device_mix
+    type: pie
+    theta: session_count
+    color: device_type
+    style:
+      marks:
+        slice:
+          labels:
+            template: "{{ '{:.0%}'.format(percent) }} {{ device_type }}"
+
+  country_table:
+    title: Sessions by Country
+    query: country_detail
+    type: table
+    style:
+      columns:
+        sessions:
+          align: right
+        avg_duration_minutes:
+          label: Avg Duration (min)
+          format: ".1f"
+          align: right
+        avg_pages_viewed:
+          label: Avg Pages Viewed
+          format: ".1f"
+          align: right
+
+rows:
+- height: 112
+  cols: [k_total_sessions, k_active_users, k_session_minutes, k_pages_per_session]
+
+- height: 300
+  cols: [activity_heatmap]
+
+- height: 260
+  cols:
+  - width: "45%"
+    title: Flat rhythm, growing base
+    text: >
+      There's no strong weekday rhythm to speak of: across the last 16
+      weeks every day of the week lands close to the same level, weekends
+      included. Zoom out and the real story is growth: average daily
+      active users climbed steadily from single digits at launch to a
+      strong, stable base today, even as session length and
+      pages-per-session have stayed roughly flat across that same
+      stretch, so customers aren't using the product more per visit,
+      there are just a lot more of them visiting. The opening point on
+      the session-length line is an outlier because that month is only a
+      part-month stub, not a meaningful data point.
+  - width: "55%"
+    rows: [active_users_area]
+
+- cols: [session_minutes_line, device_mix_pie]
+
+- cols: [country_table]

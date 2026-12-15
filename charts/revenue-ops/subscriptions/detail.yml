@@ -1,0 +1,175 @@
+title: Subscription Detail
+notes: "Single-subscription view: status, plan, billing cycle, tenure, and all subscriptions from the same company."
+
+# Claims the subscription table's generated detail route, so auto-linked drills
+# land here instead of the generic browser.
+aliases:
+- /data/db/main/subscriptions/detail/
+
+# Resolved by `id` variable (passed via `?id=`). When absent, falls back to the
+# most recently created subscription so the board renders standalone.
+variables:
+  id:
+    visible: false
+    default: ""
+
+queries:
+  # subscriptions.user_id is stripe-namespace, not users.id, so bridge through
+  # invoices.person_id, which the core resolves from each invoice's own Stripe
+  # customer email. persons.primary_stripe_customer_id keeps only one customer
+  # per person and would drop the resubscribers (see invoices.sql header).
+  header:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ id }}', '') IS NOT NULL THEN '{{ id }}'
+          ELSE (SELECT s2.id FROM main.subscriptions s2
+                JOIN main.users u2 ON u2.id = (
+                  SELECT MIN(p.product_user_id) FROM main.invoices i
+                  JOIN main.persons p ON p.id = i.person_id
+                  WHERE i.subscription_id = s2.id
+                )
+                ORDER BY s2.created_at DESC LIMIT 1)
+        END AS sid
+      )
+      SELECT
+        s.status,
+        u.plan,
+        u.company_name,
+        s.billing,
+        date_diff('day', s.start_date_at, coalesce(s.ended_at, current_timestamp)) AS tenure_days,
+        u.first_name || ' ' || u.last_name                                          AS subscriber,
+        u.job_title,
+        CAST(s.start_date_at AS DATE)                                               AS start_date,
+        CAST(s.canceled_at   AS DATE)                                               AS canceled_date
+      FROM main.subscriptions s
+      JOIN main.users u ON u.id = (
+        SELECT MIN(p.product_user_id) FROM main.invoices i
+        JOIN main.persons p ON p.id = i.person_id
+        WHERE i.subscription_id = s.id
+      ), resolved
+      WHERE s.id = resolved.sid
+      LIMIT 1
+
+  company_subs:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ id }}', '') IS NOT NULL THEN '{{ id }}'
+          ELSE (SELECT s2.id FROM main.subscriptions s2
+                JOIN main.users u2 ON u2.id = (
+                  SELECT MIN(p.product_user_id) FROM main.invoices i
+                  JOIN main.persons p ON p.id = i.person_id
+                  WHERE i.subscription_id = s2.id
+                )
+                ORDER BY s2.created_at DESC LIMIT 1)
+        END AS sid
+      ),
+      this_co AS (
+        SELECT u.company_name
+        FROM main.subscriptions s
+        JOIN main.users u ON u.id = (
+          SELECT MIN(p.product_user_id) FROM main.invoices i
+          JOIN main.persons p ON p.id = i.person_id
+          WHERE i.subscription_id = s.id
+        ), resolved
+        WHERE s.id = resolved.sid
+      )
+      SELECT
+        u2.first_name || ' ' || u2.last_name AS subscriber,
+        u2.plan,
+        s2.status,
+        CAST(s2.start_date_at AS DATE)        AS started
+      FROM main.subscriptions s2
+      JOIN main.users u2 ON u2.id = (
+        SELECT MIN(p.product_user_id) FROM main.invoices i
+        JOIN main.persons p ON p.id = i.person_id
+        WHERE i.subscription_id = s2.id
+      )
+      JOIN this_co     ON u2.company_name = this_co.company_name
+      WHERE s2.id != (SELECT sid FROM resolved)
+      ORDER BY s2.start_date_at DESC
+
+charts:
+  status_kpi:
+    label: Status
+    query: header
+    type: kpi
+    value: status
+
+  plan_kpi:
+    label: Plan
+    query: header
+    type: kpi
+    value: plan
+
+  company_kpi:
+    label: Company
+    query: header
+    type: kpi
+    value: company_name
+
+  billing_kpi:
+    label: Billing Cycle
+    query: header
+    type: kpi
+    value: billing
+
+  tenure_kpi:
+    label: Tenure (days)
+    query: header
+    type: kpi
+    value: tenure_days
+    style:
+      value:
+        format: integer
+
+  subscriber_kpi:
+    label: Subscriber
+    query: header
+    type: kpi
+    value: subscriber
+
+  job_title_kpi:
+    label: Title
+    query: header
+    type: kpi
+    value: job_title
+
+  start_date_kpi:
+    label: Start Date
+    query: header
+    type: kpi
+    value: start_date
+
+  canceled_date_kpi:
+    label: Canceled Date
+    query: header
+    type: kpi
+    value: canceled_date
+
+  company_subs:
+    title: Other Subscriptions at This Company
+    query: company_subs
+    type: table
+
+rows:
+- text: |
+    [Revenue Ops](/revenue-ops/subscriptions/watch)  ·  **Subscription Detail**
+
+- height: 110
+  cols:
+  - status_kpi
+  - plan_kpi
+  - company_kpi
+  - billing_kpi
+  - tenure_kpi
+
+- height: 110
+  cols:
+  - subscriber_kpi
+  - job_title_kpi
+  - start_date_kpi
+  - canceled_date_kpi
+
+- cols: [company_subs]

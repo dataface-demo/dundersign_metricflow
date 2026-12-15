@@ -1,0 +1,195 @@
+theme: paper
+title: The Shape of Dunder Sign's Org
+notes: How Dunder Sign's headcount splits across department and seniority, and what that split says about
+  where the org still needs to grow.
+
+variables:
+  date_range:
+    label: Hired
+    input: daterange
+  department:
+    input: multiselect
+    options:
+      query: department_options
+      column: department
+
+queries:
+  department_options:
+    sql: |
+      SELECT DISTINCT department
+      FROM main.employees
+      ORDER BY department
+
+  composition:
+    sql: |
+      SELECT
+        w.department,
+        jp.management_level,
+        COUNT(*) AS headcount
+      FROM main.employees w
+      LEFT JOIN main.worker_positions wp ON wp.worker_id = w.id AND wp.is_primary_job
+      LEFT JOIN main.job_profiles jp ON jp.id = wp.job_profile_id
+      WHERE {{ filter('w.department', department) }}
+      GROUP BY 1, 2
+      ORDER BY 1, 2
+
+  level_summary:
+    sql: |
+      SELECT
+        jp.management_level AS level,
+        COUNT(*) AS headcount,
+        ROUND(AVG(w.pay_rate)) AS avg_pay,
+        ROUND(AVG(DATE_DIFF('day', wh.hired_at, CURRENT_DATE)) / 30.4, 1) AS avg_tenure_months
+      FROM main.employees w
+      LEFT JOIN main.worker_positions wp ON wp.worker_id = w.id AND wp.is_primary_job
+      LEFT JOIN main.job_profiles jp ON jp.id = wp.job_profile_id
+      LEFT JOIN main.worker_histories wh ON wh.worker_code = w.worker_code
+      WHERE {{ filter('w.department', department) }}
+        AND {{ filter_date_range('wh.hired_at', date_range) }}
+      GROUP BY 1
+      ORDER BY CASE jp.management_level WHEN 'IC' THEN 1 WHEN 'Director' THEN 2 WHEN 'VP' THEN 3 WHEN 'Executive' THEN 4 END
+
+  roster_detail:
+    # NOTE: column aliases are letter-prefixed (a_, b_, c_...) as a deliberate
+    # workaround for a markdown-board table quirk: dct's table renderer sorts
+    # columns alphabetically by underlying SQL/key name for .md boards (verified
+    # against the sibling .yml board people/pay-bands.yml, which preserves SELECT
+    # order fine); SELECT order and style.columns dict order are both ignored.
+    # The prefixes force the alphabetical sort to match the intended reading
+    # order; style.columns labels below hide the prefixes from the rendered
+    # header.
+    sql: |
+      SELECT
+        w.id AS worker_id,
+        w.first_name || ' ' || w.last_name AS a_name,
+        w.department AS b_department,
+        w.business_title AS c_title,
+        jp.management_level AS d_level,
+        CASE WHEN jp.is_critical_job THEN 'Yes' ELSE 'No' END AS e_critical_role,
+        date(wh.hired_at) AS f_hired_date
+      FROM main.employees w
+      LEFT JOIN main.worker_positions wp ON wp.worker_id = w.id AND wp.is_primary_job
+      LEFT JOIN main.job_profiles jp ON jp.id = wp.job_profile_id
+      LEFT JOIN main.worker_histories wh ON wh.worker_code = w.worker_code
+      WHERE {{ filter('w.department', department) }}
+        AND {{ filter_date_range('wh.hired_at', date_range) }}
+      ORDER BY
+        CASE jp.management_level WHEN 'Executive' THEN 4 WHEN 'VP' THEN 3 WHEN 'Director' THEN 2 WHEN 'IC' THEN 1 ELSE 0 END DESC,
+        w.department
+
+charts:
+  composition_heatmap:
+    title: Headcount by Department × Level
+    query: composition
+    type: heatmap
+    x: department
+    y: management_level
+    color: headcount
+
+  tenure_by_level:
+    title: Avg. Tenure by Level
+    query: level_summary
+    type: bar
+    x: level
+    y: avg_tenure_months
+
+  pay_by_level:
+    title: Avg. Pay by Level
+    query: level_summary
+    type: bar
+    x: level
+    y: avg_pay
+    y_label: Avg Pay ($)
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  roster_table:
+    title: Full Roster
+    query: roster_detail
+    type: table
+    link: /people-talent/people/detail?id={{ worker_id }}
+    style:
+      columns:
+        a_name:
+          label: Name
+        b_department:
+          label: Department
+        c_title:
+          label: Title
+        d_level:
+          label: Level
+        e_critical_role:
+          label: Critical Role
+        f_hired_date:
+          label: Hired
+
+        worker_id:
+          visible: false
+rows:
+  # Where Headcount Sits: the board's framing intro folds into this
+  # section's own paragraph, and the closing "What to Watch" caveat is
+  # folded in here too: it's a direct continuation of this section's
+  # observations about department gaps, and the heatmap is the last chart
+  # left to pair it with once the tall roster table goes full-width below.
+- height: 400
+  cols:
+  - width: "48%"
+    title: Where Headcount Sits
+    text: |
+      Dunder Sign's headcount spans several departments, a size where every hiring
+      decision still shows up clearly in the shape of the org. This board looks at
+      that shape from two angles: how headcount splits between department and
+      seniority level, and what that split implies about where the organization is
+      still thin.
+
+      The larger departments are the only ones with much of a management
+      ladder; the smaller ones are mostly a single layer, and several have no
+      manager tier at all. Spans of control are uneven at this size: a
+      department or two runs a ratio nowhere near a typical span. Executive is
+      its own top layer, one Chief per function. The matrix alongside shows
+      which levels each department actually staffs.
+
+      **What to Watch**
+
+      Org shape here is still mostly "who we've hired so far," not a stable
+      structure: Finance has no manager, Operations stays IC-only, and Support's
+      two Managers and no ICs make an inverted span of control that will need to
+      resolve as the team grows. The next hires in Finance, Operations, and
+      Customer Success will do more to define the org's real shape than anything
+      already on this board.
+  - width: "52%"
+    rows: [composition_heatmap]
+
+  # What Level Correlates With: the tenure/pay paragraph and the follow-up
+  # title-mismatch caveat both belong to this section, paired with the two
+  # stacked bar charts they describe.
+- height: 420
+  cols:
+  - width: "48%"
+    title: What Level Correlates With
+    text: |
+      Pay steps up cleanly with level, from individual contributors through
+      Managers, Directors, VPs, and Executives; the bar charts alongside show the
+      exact figures at each rung. The founding cohort (the C-level Executives,
+      all hired the same day) anchors the top of the tenure chart with more
+      time in seat than any other rung. Individual
+      contributors span the widest range, since the IC level covers everything
+      from entry-level to senior and staff titles. This is an honest read on a
+      young org: the ladder shows up clearly in comp, but the sample size per rung
+      is small enough that a single new senior hire would shift these averages
+      noticeably.
+
+      One data quirk worth flagging: Darryl Philbin carries the title "Director of
+      Operations" but is classified `IC` in the job profile data: the business
+      title reads senior, the formal level record doesn't back it up. Worth
+      checking whether that's a stale title or an unfinished promotion, not a
+      chart artifact.
+  - width: "52%"
+    rows: [tenure_by_level, pay_by_level]
+
+  # Everyone, One Row Each: a 12-row detail table goes full-width on its own
+  # row; the section heading becomes the row's own title so it isn't lost.
+- title: Everyone, One Row Each
+  cols: [roster_table]

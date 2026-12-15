@@ -1,0 +1,296 @@
+title: Churn Watch
+notes: "Live read on subscription churn: rate, recent volume, revenue base, and the shape of who's leaving."
+
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  # KPIs stay on their fixed rolling 30-day windows (anchored to MAX(date))
+  # so the deltas remain stable and predictable; date_range scopes the
+  # trend charts and tables below instead.
+  kpis:
+    sql: |
+      WITH counts AS (
+        SELECT
+          AGG(canceled_count) AS canceled_count,
+          AGG(active_subs) AS total_count
+        FROM main.subscriptions
+      ), windows AS (
+        SELECT
+          SUM(
+            CASE
+              WHEN CAST(s.canceled_at AS DATE) > (
+                SELECT
+                  MAX(date)
+                FROM main_serving.daily_metrics
+              ) - INTERVAL '30' DAY
+              THEN 1
+              ELSE 0
+            END
+          ) AS canceled_30d,
+          SUM(
+            CASE
+              WHEN CAST(s.canceled_at AS DATE) <= (
+                SELECT
+                  MAX(date)
+                FROM main_serving.daily_metrics
+              ) - INTERVAL '30' DAY
+              AND CAST(s.canceled_at AS DATE) > (
+                SELECT
+                  MAX(date)
+                FROM main_serving.daily_metrics
+              ) - INTERVAL '60' DAY
+              THEN 1
+              ELSE 0
+            END
+          ) AS canceled_prior_30d
+        FROM main.subscriptions AS s
+        WHERE
+          s.status = 'canceled'
+      ), mrr AS (
+        SELECT
+          SUM(
+            CASE
+              WHEN s.price_id = 'price_professional_annual'
+              THEN ili.amount / 12.0
+              ELSE ili.amount
+            END
+          ) AS mrr_dollars
+        FROM main.subscriptions AS s
+        JOIN main.invoice_line_items AS ili
+          ON ili.subscription_id = s.id
+        WHERE
+          s.status = 'active'
+      ), net AS (
+        SELECT
+          AGG(net_new_subs) AS net_30d
+        FROM main_serving.daily_metrics
+        WHERE
+          date > (
+            SELECT
+              MAX(date)
+            FROM main_serving.daily_metrics
+          ) - INTERVAL '30' DAY
+      )
+      SELECT
+        counts.canceled_count,
+        counts.total_count,
+        ROUND(100.0 * counts.canceled_count / counts.total_count, 1) AS churn_rate_pct,
+        windows.canceled_30d,
+        windows.canceled_30d - windows.canceled_prior_30d AS canceled_30d_delta,
+        ROUND(mrr.mrr_dollars, 0) AS mrr_dollars,
+        net.net_30d
+      FROM counts, windows, mrr, net
+
+  monthly_churn:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        AGG(canceled) AS canceled
+      FROM main_serving.daily_metrics
+      WHERE
+        {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  gross_net_monthly:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        'New subscriptions' AS metric,
+        AGG(value) AS value
+      FROM main_serving.daily_metrics
+      WHERE
+        {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1
+      UNION ALL
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        'Canceled' AS metric,
+        AGG(value_metric) AS value
+      FROM main_serving.daily_metrics
+      WHERE
+        {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1,
+        2
+
+  weekday_churn:
+    sql: |
+      SELECT
+        DAYNAME(date) AS weekday,
+        DAYOFWEEK(date) AS wd_num,
+        AGG(canceled) AS canceled
+      FROM main_serving.daily_metrics
+      WHERE
+        {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1,
+        2
+      ORDER BY
+        2
+
+  active_mix:
+    sql: |
+      SELECT
+        CASE price_id
+          WHEN 'price_professional_monthly'
+          THEN 'Monthly'
+          WHEN 'price_professional_annual'
+          THEN 'Annual'
+          ELSE price_id
+        END AS plan,
+        AGG(active_subs) AS subs
+      FROM main.subscriptions
+      WHERE
+        status = 'active'
+      GROUP BY
+        1
+      ORDER BY
+        subs DESC
+
+  recent_canceled:
+    sql: |
+      SELECT
+        s.id AS subscription_id,
+        CAST(s.canceled_at AS DATE) AS canceled_on,
+        date_diff('day', CAST(s.canceled_at AS DATE), (SELECT MAX(date) FROM main_serving.daily_metrics)) AS days_ago
+      FROM main.subscriptions s
+      WHERE s.status = 'canceled'
+        AND {{ filter_date_range('canceled_at', date_range) }}
+      ORDER BY s.canceled_at DESC
+      LIMIT 8
+
+charts:
+  churn_rate_kpi:
+    label: Churn Rate
+    query: kpis
+    type: kpi
+    value: churn_rate_pct
+    style:
+      value:
+        format: percent_number
+      support:
+        format: integer
+        tone: warning
+    support:
+      value: canceled_count
+      label: subscriptions canceled all-time
+
+  canceled_30d_kpi:
+    label: Canceled, Last 30 Days
+    query: kpis
+    type: kpi
+    value: canceled_30d
+    style:
+      value:
+        format: integer
+      support:
+        format: delta
+        tone: warning
+    support:
+      value: canceled_30d_delta
+      label: vs. prior 30 days
+
+  mrr_kpi:
+    label: MRR (Active Book)
+    query: kpis
+    type: kpi
+    value: mrr_dollars
+    style:
+      value:
+        format: currency_whole
+
+  net_30d_kpi:
+    label: Net New Subscribers, 30d
+    query: kpis
+    type: kpi
+    value: net_30d
+    style:
+      value:
+        format: delta
+
+  churn_trend_area:
+    title: Monthly Cancellations
+    notes: "Subscriptions canceled per month: the trend line for churn momentum."
+    query: monthly_churn
+    type: area
+    x: month
+    y: canceled
+    y_label: Canceled Subscriptions
+
+  gross_net_bar:
+    title: New Subscriptions vs. Canceled
+    notes: New subscriptions added each month against cancellations (shown below zero).
+    query: gross_net_monthly
+    type: bar
+    x: month
+    y: value
+    color: metric
+    y_label: Subscriptions
+
+  weekday_bar:
+    title: Cancellations by Day of Week
+    notes: All-time cancellation counts bucketed by day of week.
+    query: weekday_churn
+    type: bar
+    x: weekday
+    y: canceled
+    sort:
+      by: wd_num
+    y_label: Canceled
+
+  active_mix_donut:
+    title: Active Book Mix by Plan
+    notes: Current active subscriptions split by billing plan.
+    query: active_mix
+    type: donut
+    theta: subs
+    color: plan
+    total:
+      label: Active
+
+  recent_canceled_table:
+    title: Recently Canceled Subscriptions
+    query: recent_canceled
+    type: table
+    link: /revenue-ops/subscriptions/detail?id={{ subscription_id }}
+    style:
+      columns:
+        subscription_id:
+          label: Subscription
+        canceled_on:
+          label: Canceled On
+        days_ago:
+          label: Days Ago
+          align: right
+
+
+rows:
+- height: 120
+  cols: [churn_rate_kpi, canceled_30d_kpi, mrr_kpi, net_30d_kpi]
+
+- height: 340
+  cols:
+  - width: "58%"
+    rows: [churn_trend_area]
+  - rows: [gross_net_bar, weekday_bar]
+
+- cols:
+  - width: "42%"
+    rows: [active_mix_donut]
+  - width: "58%"
+    title: Reading the cancellation trend
+    text: >
+      Cancellations run from none to a handful of subscriptions a month
+      with no clean month-over-month pattern, so read the trend rather than
+      any single month. The newest month is always still in progress, and its
+      bar will keep filling in.
+
+- cols: [recent_canceled_table]

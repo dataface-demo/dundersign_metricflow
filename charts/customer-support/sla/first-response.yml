@@ -1,0 +1,297 @@
+title: First-Reply SLA Monitor
+notes: "How quickly an agent first answers a ticket, which priorities and channels wait longest, and how the 24/7
+  Premium SLA holds up."
+
+variables:
+  date_range:
+    input: daterange
+
+  # Clicking a priority or channel cell in the table below filters the board.
+  priority:
+    input: multiselect
+    options:
+      static: [low, normal, high, urgent]
+
+  via_channel:
+    label: Channel
+    input: multiselect
+    options:
+      static: [api, chat, email, web]
+
+queries:
+  first_response:
+    notes: One row per ticket an agent was assigned to, with minutes from creation to the first public agent
+      comment (null while unanswered). Tickets with no assignee predate the support desk and are left out.
+    sql: |
+      WITH first_reply AS (
+        SELECT
+          ticket_id,
+          AGG(replied_at) AS replied_at
+        FROM main.ticket_comments
+        WHERE
+          person_id IS NULL AND is_public
+        GROUP BY
+          1
+      )
+      SELECT
+        t.id AS ticket_id,
+        t.subject,
+        t.priority,
+        t.via_channel,
+        t.created_at,
+        DATE_DIFF('MINUTE', t.created_at, r.replied_at) AS first_reply_minutes
+      FROM main.tickets AS t
+      LEFT JOIN first_reply AS r
+        ON r.ticket_id = t.id
+      WHERE
+        NOT NULLIF(t.assignee_id, '') IS NULL
+        AND {{ filter_date_range('t.created_at', date_range) }}
+        AND {{ filter('t.priority', priority) }}
+        AND {{ filter('t.via_channel', via_channel) }}
+
+  sla_kpis:
+    sql: |
+      SELECT
+        COUNT(*) AS worked_tickets,
+        COUNT(CASE WHEN first_reply_minutes IS NULL THEN 1 END) AS awaiting_first_reply,
+        MEDIAN(first_reply_minutes) AS median_first_reply_minutes,
+        1.0 * COUNT(CASE WHEN first_reply_minutes <= 60 THEN 1 END) / NULLIF(COUNT(first_reply_minutes), 0) AS within_1_hour,
+        1.0 * COUNT(CASE WHEN first_reply_minutes <= 1440 THEN 1 END) / NULLIF(COUNT(first_reply_minutes), 0) AS within_24_hours
+      FROM {{ queries.first_response }}
+
+  reply_by_priority:
+    sql: |
+      SELECT priority, MEDIAN(first_reply_minutes) AS median_first_reply_minutes
+      FROM {{ queries.first_response }}
+      GROUP BY 1
+      ORDER BY CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END
+
+  reply_by_channel:
+    sql: |
+      SELECT via_channel, MEDIAN(first_reply_minutes) AS median_first_reply_minutes
+      FROM {{ queries.first_response }}
+      GROUP BY 1
+      ORDER BY median_first_reply_minutes DESC
+
+  monthly_first_reply:
+    notes: Median first reply by month opened; the first and last months are partial, so they are trimmed.
+    sql: |
+      WITH monthly AS (
+        SELECT
+          CAST(date_trunc('month', created_at) AS DATE) AS month,
+          MEDIAN(first_reply_minutes) AS median_first_reply_minutes
+        FROM {{ queries.first_response }}
+        GROUP BY 1
+      )
+      SELECT month, median_first_reply_minutes
+      FROM monthly
+      WHERE month > (SELECT MIN(month) FROM monthly)
+        AND month < (SELECT MAX(month) FROM monthly)
+      ORDER BY month
+
+  premium_sla:
+    notes: Premium runs on a 24/7 clock, so a calendar-minute comparison against its first-reply target is
+      exact. Standard counts business hours only and is not scored here.
+    sql: |
+      WITH policy AS (
+        SELECT
+          ticket_id,
+          AGG(sla_policy) AS sla_policy,
+          AGG(target_minutes) AS target_minutes
+        FROM main.ticket_events
+        WHERE
+          field_name IN ('sla_policy', 'first_reply_time')
+        GROUP BY
+          1
+      )
+      SELECT
+        first_response.priority,
+        MIN(p.target_minutes) AS target_minutes,
+        COUNT(*) AS tickets,
+        COUNT(CASE WHEN first_response.first_reply_minutes <= p.target_minutes THEN 1 END) AS met,
+        1.0 * COUNT(CASE WHEN first_response.first_reply_minutes <= p.target_minutes THEN 1 END) / COUNT(*) AS share_met
+      FROM {{ queries.first_response }}
+      JOIN policy AS p
+        ON p.ticket_id = first_response.ticket_id
+      WHERE
+        p.sla_policy = 'Premium SLA' AND NOT first_response.first_reply_minutes IS NULL
+      GROUP BY
+        1
+      ORDER BY
+        CASE first_response.priority
+          WHEN 'urgent'
+          THEN 1
+          WHEN 'high'
+          THEN 2
+          WHEN 'normal'
+          THEN 3
+          ELSE 4
+        END
+
+  premium_total:
+    sql: |
+      SELECT
+        SUM(tickets) AS tickets,
+        SUM(met) AS met,
+        1.0 * SUM(met) / NULLIF(SUM(tickets), 0) AS share_met
+      FROM {{ queries.premium_sla }}
+
+  slowest_replies:
+    sql: |
+      SELECT
+        ticket_id,
+        subject,
+        priority,
+        via_channel,
+        date(created_at) AS created_date,
+        ROUND(first_reply_minutes / 60.0, 1) AS first_reply_hours
+      FROM {{ queries.first_response }}
+      WHERE first_reply_minutes IS NOT NULL
+      ORDER BY first_reply_minutes DESC
+      LIMIT 8
+
+charts:
+  k_worked:
+    label: Tickets worked
+    query: sla_kpis
+    type: kpi
+    value: worked_tickets
+
+  k_median:
+    label: Median first reply (min)
+    query: sla_kpis
+    type: kpi
+    value: median_first_reply_minutes
+    style:
+      value:
+        format: integer
+
+  k_within_1h:
+    label: Replied within 1 hour
+    query: sla_kpis
+    type: kpi
+    value: within_1_hour
+    style:
+      value:
+        format: percent_whole
+
+  k_within_24h:
+    label: Replied within 24 hours
+    query: sla_kpis
+    type: kpi
+    value: within_24_hours
+    style:
+      value:
+        format: percent_whole
+
+  k_awaiting:
+    label: Awaiting first reply
+    query: sla_kpis
+    type: kpi
+    value: awaiting_first_reply
+
+  k_premium_met:
+    label: Premium SLA met
+    query: premium_total
+    type: kpi
+    value: share_met
+    style:
+      value:
+        format: percent_whole
+
+  reply_by_priority:
+    title: Median first reply by priority (min)
+    query: reply_by_priority
+    type: bar
+    x: priority
+    y: median_first_reply_minutes
+
+  reply_by_channel:
+    title: Median first reply by channel (min)
+    query: reply_by_channel
+    type: bar
+    x: via_channel
+    y: median_first_reply_minutes
+
+  monthly_first_reply:
+    title: Median first reply by month opened (min)
+    query: monthly_first_reply
+    type: line
+    x: month
+    y: median_first_reply_minutes
+
+  premium_callout:
+    type: callout
+    message: "Premium tickets met their first-reply target {{ queries.premium_total.one.share_met | format('.0%')
+      }} of the time ({{ queries.premium_total.one.met }} of {{ queries.premium_total.one.tickets }}), measured
+      on a 24/7 clock."
+    style:
+      tone: warning
+
+  premium_table:
+    title: Premium SLA by priority
+    query: premium_sla
+    type: table
+    style:
+      columns:
+        target_minutes:
+          label: Target (min)
+          align: right
+        tickets:
+          align: right
+        met:
+          align: right
+        share_met:
+          format: percent_whole
+          align: right
+
+  slowest_replies_table:
+    title: Slowest first replies
+    query: slowest_replies
+    type: table
+    link: /customer-support/tickets/detail?id={{ ticket_id }}
+    style:
+      columns:
+        via_channel:
+          label: Channel
+        created_date:
+          label: Opened
+        first_reply_hours:
+          label: First reply (hours)
+          align: right
+
+rows:
+- height: 120
+  cols:
+  - k_worked
+  - k_median
+  - k_within_1h
+  - k_within_24h
+  - k_awaiting
+  - k_premium_met
+
+- cols:
+  - reply_by_priority
+  - reply_by_channel
+
+- cols:
+  - monthly_first_reply
+
+- cols:
+  - premium_callout
+
+- cols:
+  - width: "48%"
+    text: |
+      "First reply" is the minutes from a ticket's creation to the first public agent comment, on the
+      calendar clock. Only tickets an agent was assigned to are counted: the earliest tickets came in
+      before the desk had an agent and were never answered. Replies have a long tail, so the median
+      sits far below the average and the 24-hour tile is the better read on the slow end.
+
+      Each ticket also carries an SLA policy. **Standard** counts business hours only, so a calendar
+      wait overstates it for tickets that arrive overnight or on a weekend, and this board does not
+      score it. **Premium** runs around the clock, so its targets compare exactly.
+  - premium_table
+
+- cols:
+  - slowest_replies_table

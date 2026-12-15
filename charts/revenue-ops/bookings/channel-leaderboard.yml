@@ -1,0 +1,172 @@
+title: "Revenue Drivers: Channel Leaderboard"
+notes: |
+  Who drives revenue by acquisition channel, ranked. Each row is one lead
+  source: won deals, won revenue, and win rate. For per-rep performance, see
+  the companion **Rep Leaderboard** board; this one asks which *channels* the
+  won business comes through. The monthly won-revenue trend is charted below.
+
+variables:
+  date_range:
+    input: daterange
+
+  # Clicking a channel in the leaderboard or the bar filters the KPIs and the
+  # monthly trend; the ranking itself stays whole so another channel can be
+  # picked. Clear it with the Channel control.
+  lead_source:
+    label: Channel
+    input: select
+    options:
+      query: lead_source_options
+      column: lead_source
+
+queries:
+  lead_source_options:
+    sql: |
+      SELECT DISTINCT lead_source
+      FROM main.opportunities
+      ORDER BY 1
+
+  kpis:
+    sql: |
+      SELECT
+        AGG(won_revenue) AS won_revenue,
+        AGG(won_cnt) AS won_deals,
+        AGG(win_rate_metric) AS win_rate,
+        AGG(avg_deal_size) AS avg_deal_size
+      FROM main.opportunities
+      WHERE
+        {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
+
+  channel_leaderboard:
+    sql: |
+      SELECT
+        lead_source,
+        AGG(won_cnt) AS won_deals,
+        AGG(won_revenue) AS won_amount,
+        AGG(win_rate_metric) AS win_rate
+      FROM main.opportunities
+      WHERE
+        {{ filter_date_range('close_at', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        won_amount DESC
+
+  monthly_overall:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', CAST(close_at AS DATE)) AS month,
+        AGG(won_revenue_metric) AS won_revenue
+      FROM main.opportunities
+      WHERE
+        is_closed AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+charts:
+  k_revenue:
+    label: Won Revenue
+    query: kpis
+    type: kpi
+    value: won_revenue
+    style:
+      value:
+        format: currency_whole
+  k_deals:
+    label: Won Deals
+    query: kpis
+    type: kpi
+    value: won_deals
+    style:
+      value:
+        format: integer
+  k_winrate:
+    label: Win Rate
+    query: kpis
+    type: kpi
+    value: win_rate
+    style:
+      value:
+        format: percent
+  k_avgdeal:
+    label: Avg Deal Size
+    query: kpis
+    type: kpi
+    value: avg_deal_size
+    style:
+      value:
+        format: currency_whole
+
+  leaderboard_table:
+    title: Revenue by Channel
+    subtitle: Won deals, won revenue, and win rate by acquisition channel, ranked by revenue
+    query: channel_leaderboard
+    type: table
+    style:
+      columns:
+        lead_source:
+          label: Channel
+          link: "?lead_source={{ lead_source }}"
+        won_deals:
+          label: Won Deals
+          format: ",d"
+          align: right
+        won_amount:
+          label: Won Revenue
+          format: currency_whole
+          align: right
+        win_rate:
+          label: Win Rate
+          format: percent
+          align: right
+
+  channel_bar:
+    title: Won Revenue by Channel
+    query: channel_leaderboard
+    type: bar
+    x: lead_source
+    y: won_amount
+    link: "?lead_source={{ x }}"
+    sort:
+      by: won_amount
+      order: desc
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+  top_channel_callout:
+    type: callout
+    title: "Revenue rank and win rate part ways below the top"
+    message: >
+      Revenue and efficiency don't rank the same way: the leaderboard beside this
+      ranks the seven lead sources by won revenue, and its win-rate column reorders
+      them. Some channels buy their revenue with somewhat more opportunities than
+      others, by up to about a fifth.
+
+  monthly_line:
+    title: "Won Revenue by Month, {{ lead_source or 'all channels' }}"
+    query: monthly_overall
+    type: line
+    x: month
+    y: won_revenue
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+rows:
+- height: 104
+  cols: [k_revenue, k_deals, k_winrate, k_avgdeal]
+  # Above-the-fold: the sparkline leaderboard table as a wide hero, with a
+  # stacked rail of the ranking bar + a callout beside it: dense, asymmetric
+  # preview crop instead of a uniform 2-across pair.
+- height: 360
+  cols:
+  - width: "62%"
+    rows: [leaderboard_table]
+  - rows: [channel_bar, top_channel_callout]
+  # Below the fold: full-width context trend.
+- cols: [monthly_line]

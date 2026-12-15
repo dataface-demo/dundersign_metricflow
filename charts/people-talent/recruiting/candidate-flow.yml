@@ -1,0 +1,209 @@
+title: Candidate Flow Over Time
+notes: >
+  How candidate and application volume has moved month to month across
+  Dundersign's five sourcing channels, and where the pipeline sped up or
+  stalled.
+
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  kpis:
+    sql: |
+      SELECT
+        (
+          SELECT
+            COUNT(*)
+          FROM main.candidates
+        ) AS candidates,
+        (
+          SELECT
+            COUNT(*)
+          FROM main.applications
+        ) AS applications,
+        (
+          SELECT
+            COUNT(*)
+          FROM main.recruiting_sources
+        ) AS sources,
+        (
+          SELECT
+            MAX(m)
+          FROM (
+            SELECT
+              AGG(m) AS m
+            FROM main.applications
+            GROUP BY
+              DATE_TRUNC('MONTH', applied_at)
+          )
+        ) AS peak_month_applications
+
+  monthly_by_source:
+    sql: |
+      SELECT
+        date_trunc('month', a.applied_at) AS month,
+        s.name AS source,
+        COUNT(*) AS applications
+      FROM main.applications a
+      JOIN main.recruiting_sources s ON a.source_id = s.id
+      WHERE {{ filter_date_range('a.applied_at', date_range) }}
+      GROUP BY 1, 2
+      ORDER BY 1, 2
+
+  quarterly:
+    sql: |
+      SELECT
+        'Q' || CAST(EXTRACT(QUARTER FROM applied_at) AS INT) || '-' || CAST(EXTRACT(YEAR FROM applied_at) AS INT) AS quarter,
+        DATE_TRUNC('QUARTER', applied_at) AS quarter_start,
+        AGG(m) AS applications
+      FROM main.applications
+      WHERE
+        {{ filter_date_range('applied_at', date_range) }}
+      GROUP BY
+        1,
+        2
+      ORDER BY
+        2
+
+  monthly_detail:
+    sql: |
+      SELECT
+        date_trunc('month', a.applied_at) AS month,
+        COUNT(*) FILTER (WHERE s.name = 'Recruiter Outreach') AS recruiter_outreach,
+        COUNT(*) FILTER (WHERE s.name = 'Indeed') AS indeed,
+        COUNT(*) FILTER (WHERE s.name = 'Employee Referral') AS employee_referral,
+        COUNT(*) FILTER (WHERE s.name = 'Company Website') AS company_website,
+        COUNT(*) FILTER (WHERE s.name = 'LinkedIn') AS linkedin,
+        COUNT(*) AS total
+      FROM main.applications a
+      JOIN main.recruiting_sources s ON a.source_id = s.id
+      WHERE {{ filter_date_range('a.applied_at', date_range) }}
+      GROUP BY 1
+      ORDER BY 1
+
+charts:
+  candidates_kpi:
+    label: Candidates
+    query: kpis
+    type: kpi
+    value: candidates
+    style:
+      value:
+        format: integer
+
+  applications_kpi:
+    label: Applications
+    query: kpis
+    type: kpi
+    value: applications
+    style:
+      value:
+        format: integer
+
+  sources_kpi:
+    label: Active Sources
+    query: kpis
+    type: kpi
+    value: sources
+    style:
+      value:
+        format: integer
+
+  peak_month_kpi:
+    label: Peak Month Volume
+    query: kpis
+    type: kpi
+    value: peak_month_applications
+    style:
+      value:
+        format: integer
+
+  monthly_source_area:
+    title: Applications by Month, by Source
+    notes: >
+      Monthly application volume, stacked by sourcing channel, across the
+      full data window.
+    query: monthly_by_source
+    type: area
+    x: month
+    y: applications
+    color: source
+    style:
+      stack: zero
+
+  quarterly_bar:
+    title: Applications by Quarter
+    query: quarterly
+    type: bar
+    x: quarter
+    y: applications
+    sort:
+      by: quarter_start
+
+  data_note:
+    type: callout
+    title: One candidate, one application
+    message: >
+      Every candidate in this dataset has exactly one application, so
+      candidate volume and application volume are the same series here. The
+      chart above reads for both.
+
+  monthly_detail_table:
+    title: Monthly Volume by Source
+    query: monthly_detail
+    type: table
+    style:
+      columns:
+        month:
+          format: "%b %Y"
+        recruiter_outreach:
+          label: Recruiter Outreach
+          align: right
+        indeed:
+          align: right
+        employee_referral:
+          label: Employee Referral
+          align: right
+        company_website:
+          label: Company Website
+          align: right
+        linkedin:
+          label: LinkedIn
+          align: right
+        total:
+          align: right
+rows:
+- cols:
+  - width: "45%"
+    text: >
+      Volume swings hard across the months of data here rather than holding
+      steady: an opening month jumps to a peak in October, drops back by more
+      than half in November, and builds back through the winter to March. From
+      there it falls away to a steep April trough, level with November as the
+      thinnest full month in the set, then climbs through the spring and early
+      summer to match October's high in July. The most recent month
+      is only partially in the dataset, so its bar is not comparable to the
+      full months around it in either direction. No
+      single channel owns the swings; Recruiter Outreach leads most often, with
+      Employee Referral, Company Website, LinkedIn and Indeed each taking the
+      top slot in some months, which is why the stacked bands below shuffle rank
+      rather than holding a fixed order. Even Recruiter Outreach tops only four
+      of the twelve months.
+  - rows: [data_note]
+
+  # Prose lede (above) already frames the story; the monthly stacked-area
+  # hero follows directly, with a quarterly rail (real second cut; dct
+  # auto-picks horizontal bars here) beside it, no KPI strip between
+  # lede and hero. The honest 1:1 candidate/application note now lives
+  # in the lede row, so it isn't repeated here.
+- height: 320
+  cols:
+  - width: "62%"
+    rows: [monthly_source_area]
+  - rows: [quarterly_bar]
+
+- height: 90
+  cols: [candidates_kpi, applications_kpi, sources_kpi, peak_month_kpi]
+
+- cols: [monthly_detail_table]

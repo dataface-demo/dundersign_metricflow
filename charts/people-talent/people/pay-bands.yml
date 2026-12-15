@@ -1,0 +1,168 @@
+title: Pay Bands
+notes: "Compensation distribution across the roster: where pay concentrates, how departments compare, and the full
+  roster detail."
+
+variables:
+  date_range:
+    label: Hired
+    input: daterange
+  department:
+    input: multiselect
+    options:
+      query: department_options
+      column: department
+
+queries:
+  department_options:
+    sql: |
+      SELECT DISTINCT department
+      FROM main.employees
+      ORDER BY department
+
+  kpis:
+    sql: |
+      SELECT
+        AGG(headcount) AS headcount,
+        AGG(median_pay) AS median_pay,
+        AGG(avg_pay_metric) AS avg_pay,
+        AGG(pay_spread) AS pay_spread
+      FROM main.employees
+      WHERE
+        {{ filter_date_range('hired_at', date_range) }} AND {{ filter('department', department) }}
+
+  pay_distribution:
+    sql: |
+      SELECT pay_rate
+      FROM main.employees
+      WHERE {{ filter_date_range('hired_at', date_range) }}
+        AND {{ filter('department', department) }}
+
+  avg_pay_by_department:
+    sql: |
+      SELECT
+        department,
+        AGG(avg_pay_metric) AS avg_pay
+      FROM main.employees
+      WHERE
+        {{ filter_date_range('hired_at', date_range) }} AND {{ filter('department', department) }}
+      GROUP BY
+        department
+      ORDER BY
+        avg_pay DESC
+
+  roster_detail:
+    sql: |
+      SELECT
+        id AS worker_id,
+        first_name || ' ' || last_name AS name,
+        department,
+        job_title,
+        ROUND(pay_rate) AS pay_rate,
+        date(hired_at) AS hired_date
+      FROM main.employees
+      WHERE {{ filter_date_range('hired_at', date_range) }}
+        AND {{ filter('department', department) }}
+      ORDER BY department, employees.pay_rate DESC
+
+charts:
+  headcount_kpi:
+    label: Headcount
+    query: kpis
+    type: kpi
+    value: headcount
+
+  median_pay_kpi:
+    label: Median Pay
+    query: kpis
+    type: kpi
+    value: median_pay
+    style:
+      value:
+        format: currency_whole
+
+  avg_pay_kpi:
+    label: Avg Pay
+    query: kpis
+    type: kpi
+    value: avg_pay
+    style:
+      value:
+        format: currency_whole
+
+  pay_spread_kpi:
+    label: Pay Spread (Max − Min)
+    query: kpis
+    type: kpi
+    value: pay_spread
+    style:
+      value:
+        format: currency_whole
+
+  pay_distribution:
+    title: Pay Distribution Across the Roster
+    query: pay_distribution
+    type: histogram
+    x: pay_rate
+    x_label: Pay Rate ($)
+    style:
+      axis_x:
+        labels:
+          format: integer
+
+  avg_pay_by_department:
+    title: Avg Pay by Department
+    query: avg_pay_by_department
+    type: bar
+    x: department
+    y: avg_pay
+    y_label: Avg Pay ($)
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  roster_detail:
+    title: Compensation Roster
+    query: roster_detail
+    type: table
+    link: /people-talent/people/detail?id={{ worker_id }}
+    style:
+      columns:
+        job_title:
+          label: Job Title
+        pay_rate:
+          label: Pay Rate
+          align: right
+          format: currency_whole
+        hired_date:
+          label: Hired Date
+
+        worker_id:
+          visible: false
+rows:
+  # Hero-first: the distribution shape leads at the very top, no KPI
+  # numbers above it; department averages sit alongside as a narrower
+  # rail, not a uniform 2-across pair.
+- height: 300
+  cols:
+  - width: "62%"
+    rows: [pay_distribution]
+  - rows: [avg_pay_by_department]
+
+- cols:
+  - width: "45%"
+    text: >
+      Pay is concentrated at the top: the Executive team's average pay is a
+      multiple of the org-wide median (see the KPI tiles alongside for the
+      exact figures), while every other department clusters far closer together.
+      The histogram above shows this as a long right tail rather than a bell
+      curve, a shape worth watching as headcount grows beyond the leadership
+      layer.
+  - cols:
+    - headcount_kpi
+    - median_pay_kpi
+    - avg_pay_kpi
+    - pay_spread_kpi
+
+- cols:
+  - roster_detail

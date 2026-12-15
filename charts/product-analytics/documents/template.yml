@@ -1,0 +1,209 @@
+title: Template Detail
+notes: "One template, every angle: monthly volume, completion mix, page-count distribution, and the companies relying
+  on it."
+
+# Single-template drill-down. `template` is a document title: only ~26% of
+# documents carry a template_id, so title is the key that covers all of them.
+# When blank, resolves to the highest-use title so the board renders standalone.
+variables:
+  template:
+    visible: false
+    default: ""
+
+queries:
+  header:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ template }}', '') IS NOT NULL THEN '{{ template }}'
+          ELSE (SELECT title FROM main.documents GROUP BY title ORDER BY COUNT(*) DESC LIMIT 1)
+        END AS tmpl
+      )
+      SELECT
+        resolved.tmpl                                                      AS template_name,
+        COUNT(d.id)                                                        AS total_uses,
+        ROUND(1.0 * COUNT(d.id) FILTER (WHERE d.status = 'completed')
+              / NULLIF(COUNT(d.id), 0), 4)                                 AS completion_rate,
+        ROUND(AVG(d.page_count), 1)                                        AS avg_pages,
+        ROUND(AVG(d.days_to_complete), 1)                                  AS avg_days,
+        COUNT(DISTINCT u.company_name)                                     AS company_count
+      FROM main.documents d
+      LEFT JOIN main.users u ON u.id = d.owner_user_id, resolved
+      WHERE d.title = resolved.tmpl
+      GROUP BY resolved.tmpl
+
+  monthly_volume:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ template }}', '') IS NOT NULL THEN '{{ template }}'
+          ELSE (SELECT title FROM main.documents GROUP BY title ORDER BY COUNT(*) DESC LIMIT 1)
+        END AS tmpl
+      )
+      SELECT
+        date_trunc('month', d.created_at) AS month,
+        COUNT(*)                           AS documents_created
+      FROM main.documents d, resolved
+      WHERE d.title = resolved.tmpl
+      GROUP BY month
+      ORDER BY month
+
+  status_dist:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ template }}', '') IS NOT NULL THEN '{{ template }}'
+          ELSE (SELECT title FROM main.documents GROUP BY title ORDER BY COUNT(*) DESC LIMIT 1)
+        END AS tmpl
+      )
+      SELECT
+        d.status,
+        COUNT(*) AS count
+      FROM main.documents d, resolved
+      WHERE d.title = resolved.tmpl
+      GROUP BY d.status
+      ORDER BY count DESC
+
+  page_count_dist:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ template }}', '') IS NOT NULL THEN '{{ template }}'
+          ELSE (SELECT title FROM main.documents GROUP BY title ORDER BY COUNT(*) DESC LIMIT 1)
+        END AS tmpl
+      )
+      SELECT
+        CAST(d.page_count AS VARCHAR) AS page_count,
+        COUNT(*)                       AS count
+      FROM main.documents d, resolved
+      WHERE d.title = resolved.tmpl
+      GROUP BY d.page_count
+      ORDER BY d.page_count
+
+  top_companies:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ template }}', '') IS NOT NULL THEN '{{ template }}'
+          ELSE (SELECT title FROM main.documents GROUP BY title ORDER BY COUNT(*) DESC LIMIT 1)
+        END AS tmpl
+      )
+      SELECT
+        u.company_name,
+        COUNT(d.id)                                                          AS uses,
+        1.0 * COUNT(d.id) FILTER (WHERE d.status = 'completed')
+              / NULLIF(COUNT(d.id), 0)                                       AS completion_rate
+      FROM main.documents d
+      JOIN main.users u ON u.id = d.owner_user_id, resolved
+      WHERE d.title = resolved.tmpl
+        AND u.company_name IS NOT NULL
+      GROUP BY u.company_name
+      ORDER BY uses DESC
+      LIMIT 15
+
+charts:
+  template_name_kpi:
+    label: Template
+    query: header
+    type: kpi
+    value: template_name
+
+  total_uses_kpi:
+    label: Total Uses
+    query: header
+    type: kpi
+    value: total_uses
+    style:
+      value:
+        format: integer
+
+  completion_rate_kpi:
+    label: Completion Rate
+    query: header
+    type: kpi
+    value: completion_rate
+    style:
+      value:
+        format: percent
+
+  avg_pages_kpi:
+    label: Avg Pages
+    query: header
+    type: kpi
+    value: avg_pages
+
+  avg_days_kpi:
+    label: Avg Days to Complete
+    query: header
+    type: kpi
+    value: avg_days
+
+  company_count_kpi:
+    label: Companies Using It
+    query: header
+    type: kpi
+    value: company_count
+    style:
+      value:
+        format: integer
+
+  monthly_volume_line:
+    title: Monthly Document Volume
+    query: monthly_volume
+    type: line
+    x: month
+    y: documents_created
+
+  status_donut:
+    title: Status Mix
+    query: status_dist
+    type: donut
+    theta: count
+    color: status
+
+  page_count_bar:
+    title: Documents by Page Count
+    query: page_count_dist
+    type: bar
+    x: page_count
+    y: count
+
+  top_companies_table:
+    title: Top Companies Using This Template
+    query: top_companies
+    type: table
+    link: /revenue-ops/accounts/detail?account={{ company_name }}
+    style:
+      columns:
+        company_name:
+          label: Company
+        uses:
+          align: right
+        completion_rate:
+          label: Completion Rate
+          format: percent
+          align: right
+
+rows:
+- text: |
+    [Product Analytics](/product-analytics/documents/templates)  ·  **Template Detail**
+
+- height: 110
+  cols:
+  - template_name_kpi
+  - total_uses_kpi
+  - completion_rate_kpi
+  - avg_pages_kpi
+  - avg_days_kpi
+  - company_count_kpi
+
+- height: 280
+  cols: [monthly_volume_line]
+
+- height: 300
+  cols:
+  - width: "38%"
+    rows: [status_donut]
+  - rows: [page_count_bar]
+
+- cols: [top_companies_table]

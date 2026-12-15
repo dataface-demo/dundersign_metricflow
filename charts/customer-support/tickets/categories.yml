@@ -1,0 +1,297 @@
+theme: paper
+title: What Kind of Tickets We Get
+notes: A short narrative on ticket type, priority, and channel mix at Dundersign support, with the monthly
+  volume trend and how quickly each channel gets a first reply.
+
+variables:
+  date_range:
+    input: daterange
+
+  # Clicking a type or channel (bars, or the channel cell in the solve-rate
+  # table) filters the other charts; each chart that is clicked to set a
+  # variable ignores that variable so the full set stays on screen to pick
+  # from. Clear a filter with its control.
+  ticket_type:
+    options:
+      static: [task, problem, question, incident]
+
+  # Named to match the `channel` column in the solve-rate table; it constrains
+  # the underlying via_channel.
+  channel:
+    options:
+      static: [api, chat, email, web]
+
+# tickets starts and stops mid-month, so the first and last calendar months are
+# both short. Every "per month" figure below trims to whole months at both ends:
+# an average over a 5-day stub is not an average.
+queries:
+  mix_kpis:
+    sql: |
+      WITH ticket_months AS (
+        SELECT
+          AGG(first_full) AS first_full,
+          AGG(last_partial) AS last_partial
+        FROM main.tickets
+      ), reopened AS (
+        SELECT
+          ticket_id
+        FROM main.ticket_events
+        WHERE
+          field_name = 'status' AND value = 'solved'
+        GROUP BY
+          1
+        HAVING
+          COUNT(*) > 1
+      )
+      SELECT
+        COUNT(*) AS tickets,
+        COUNT(CASE WHEN status <> 'solved' THEN 1 END) AS unsolved_tickets,
+        (
+          SELECT
+            ROUND(1.0 * COUNT(*) / COUNT(DISTINCT DATE_TRUNC('MONTH', created_at)), 1)
+          FROM main.tickets, ticket_months
+          WHERE
+            created_at >= ticket_months.first_full
+            AND created_at < ticket_months.last_partial
+        ) AS avg_monthly_volume,
+        ROUND(1.0 * COUNT(reopened.ticket_id) / COUNT(*), 4) AS reopen_rate
+      FROM main.tickets
+      LEFT JOIN reopened
+        ON reopened.ticket_id = tickets.id
+      WHERE
+        {{ filter_date_range('created_at', date_range) }} AND {{ filter('ticket_type', ticket_type) }} AND {{ filter('via_channel', channel) }}
+
+  monthly_volume:
+    sql: |
+      WITH ticket_months AS (
+        SELECT
+          AGG(first_full) AS first_full,
+          AGG(last_partial) AS last_partial
+        FROM main.tickets
+      )
+      SELECT
+        DATE_TRUNC('MONTH', created_at) AS month,
+        COUNT(*) AS tickets_created
+      FROM main.tickets, ticket_months
+      WHERE
+        created_at >= ticket_months.first_full
+        AND created_at < ticket_months.last_partial
+        AND {{ filter_date_range('created_at', date_range) }}
+        AND {{ filter('ticket_type', ticket_type) }}
+        AND {{ filter('via_channel', channel) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  type_mix:
+    sql: |
+      SELECT
+        ticket_type,
+        AGG(ticket_count) AS ticket_count
+      FROM main.tickets
+      WHERE
+        {{ filter_date_range('created_at', date_range) }} AND {{ filter('via_channel', channel) }}
+      GROUP BY
+        1
+      ORDER BY
+        ticket_count DESC
+
+  priority_mix:
+    sql: |
+      SELECT
+        priority,
+        AGG(ticket_count) AS ticket_count
+      FROM main.tickets
+      WHERE
+        {{ filter_date_range('created_at', date_range) }} AND {{ filter('ticket_type', ticket_type) }} AND {{ filter('via_channel', channel) }}
+      GROUP BY
+        1
+      ORDER BY
+        ticket_count DESC
+
+  channel_mix:
+    sql: |
+      SELECT
+        via_channel,
+        AGG(ticket_count) AS ticket_count
+      FROM main.tickets
+      WHERE
+        {{ filter_date_range('created_at', date_range) }} AND {{ filter('ticket_type', ticket_type) }}
+      GROUP BY
+        1
+      ORDER BY
+        ticket_count DESC
+
+  channel_table:
+    notes: First reply is the first public agent comment, so tickets no agent has answered yet are left out of
+      the median.
+    sql: |
+      WITH first_reply AS (
+        SELECT
+          ticket_id,
+          AGG(replied_at) AS replied_at
+        FROM main.ticket_comments
+        WHERE
+          person_id IS NULL AND is_public
+        GROUP BY
+          1
+      )
+      SELECT
+        t.via_channel AS channel,
+        COUNT(*) AS tickets,
+        COUNT(CASE WHEN t.status <> 'solved' THEN 1 END) AS unsolved,
+        MEDIAN(DATE_DIFF('MINUTE', t.created_at, r.replied_at)) AS median_first_reply_minutes
+      FROM main.tickets AS t
+      LEFT JOIN first_reply AS r
+        ON r.ticket_id = t.id
+      WHERE
+        {{ filter_date_range('t.created_at', date_range) }} AND {{ filter('t.ticket_type', ticket_type) }}
+      GROUP BY
+        1
+      ORDER BY
+        median_first_reply_minutes DESC
+
+  slowest_channel:
+    sql: |-
+      SELECT channel, median_first_reply_minutes FROM {{ queries.channel_table }} ORDER BY median_first_reply_minutes DESC LIMIT 1
+
+
+charts:
+  tickets_kpi:
+    label: Total Tickets
+    query: mix_kpis
+    type: kpi
+    value: tickets
+
+  unsolved_kpi:
+    label: Still Unsolved
+    query: mix_kpis
+    type: kpi
+    value: unsolved_tickets
+
+  avg_monthly_kpi:
+    label: Avg Tickets / Month
+    query: mix_kpis
+    type: kpi
+    value: avg_monthly_volume
+
+  reopen_kpi:
+    label: Reopened after solve
+    query: mix_kpis
+    type: kpi
+    value: reopen_rate
+    style:
+      value:
+        format: percent
+
+  monthly_volume_trend:
+    title: Monthly Ticket Volume
+    query: monthly_volume
+    type: area
+    x: month
+    y: tickets_created
+    height: 220
+
+  type_mix_chart:
+    title: Tickets by Type
+    query: type_mix
+    type: bar
+    x: ticket_type
+    y: ticket_count
+    link: "?ticket_type={{ x }}"
+
+  priority_mix_chart:
+    title: Tickets by Priority
+    query: priority_mix
+    type: bar
+    x: priority
+    y: ticket_count
+
+  channel_mix_chart:
+    title: Tickets by Channel
+    query: channel_mix
+    type: bar
+    x: via_channel
+    y: ticket_count
+    link: "?channel={{ x }}"
+
+  channel_table_chart:
+    title: Handling by Channel
+    query: channel_table
+    type: table
+    style:
+      columns:
+        channel:
+          link: "?channel={{ channel }}"
+        tickets:
+          align: right
+        unsolved:
+          align: right
+        median_first_reply_minutes:
+          label: Median First Reply (min)
+          format: integer
+          align: right
+
+rows:
+- cols:
+  - width: "48%"
+    text: |
+      This is a short look at what kind of tickets Dundersign support gets (type,
+      priority, and how they arrive), plus the volume trend and how long each
+      channel waits for a first reply. Nearly every ticket ends up solved, so the
+      tiles above count what is still unsolved and how many solved tickets were
+      reopened.
+  - width: "52%"
+    rows:
+    - cols: [tickets_kpi, unsolved_kpi]
+    - cols: [avg_monthly_kpi, reopen_kpi]
+
+- cols:
+  - width: "48%"
+    title: Volume Over Time
+    text: |
+      Volume climbs through the opening months as the product gains users, then
+      settles into a steadier band with weekday peaks, so a single month's swing
+      reads as noise more than signal. The chart beside this carries the shape, and
+      the KPI tile above gives the average across complete months. Both partial
+      months are trimmed from the chart: the window opens mid-month and closes a few
+      days short of month end, and leaving them in would start the line on a
+      misleading cliff and end it a little low.
+  - width: "52%"
+    rows: [monthly_volume_trend]
+
+- cols:
+  - width: "48%"
+    title: Type, Priority, and Channel Mix
+    text: |
+      The intake mix is lopsided toward everyday work: questions are the largest
+      type, normal is the largest priority, and urgent tickets are a thin slice. The
+      three bar charts alongside give the order within each dimension.
+
+      Since nearly everything gets solved, the more telling split is how fast each
+      channel is answered. That's below.
+  - width: "52%"
+    rows:
+    - cols: [type_mix_chart, priority_mix_chart, channel_mix_chart]
+
+- cols:
+  - width: "48%"
+    title: How Each Channel Is Handled
+    text: |
+      Across the full ticket base almost every ticket is solved: the KPI tiles above
+      show how many are not. Channels differ in how quickly an agent first replies
+      instead. Within the current view, **{{ queries.slowest_channel.one.channel }}**
+      waits longest, with a median first reply of
+      **{{ queries.slowest_channel.one.median_first_reply_minutes | format('.0f') }} minutes**
+      (the table alongside gives every channel). Tickets still waiting on a first reply
+      are left out of that median.
+
+      **What to Watch**
+
+      The intake mix is lopsided, as the bars above show. The real signal is the
+      first-reply gap between channels, which is worth digging into: is it
+      channel-specific triage, or just what kind of issue tends to arrive on each
+      channel?
+  - width: "52%"
+    rows: [channel_table_chart]

@@ -1,0 +1,299 @@
+title: Account 360
+notes: "One account, every angle: deals, subscription plan mix, product usage, and the people behind it."
+
+# Cross-source single-account view. `account` is the account/company name; it is
+# passed in by links (`?account=`) from win-loss-anatomy, the account list, the
+# product documents board, and the executive overview. When absent, the board
+# resolves to the top account by won revenue so it always renders standalone.
+variables:
+  account:
+    visible: false
+    default: ""
+
+queries:
+  header:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ account }}', '') IS NOT NULL THEN '{{ account }}'
+          ELSE (SELECT a.name FROM main.accounts a
+                JOIN main.opportunities o ON o.account_id = a.id
+                WHERE o.is_won GROUP BY a.name ORDER BY SUM(o.amount) DESC LIMIT 1)
+        END AS acct
+      )
+      SELECT
+        a.name                AS account_name,
+        a.industry            AS industry,
+        a.number_of_employees AS employees,
+        a.annual_revenue      AS annual_revenue,
+        a.billing_country     AS country
+      FROM main.accounts a, resolved
+      WHERE a.name = resolved.acct
+      LIMIT 1
+
+  deal_kpis:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ account }}', '') IS NOT NULL THEN '{{ account }}'
+          ELSE (SELECT a.name FROM main.accounts a
+                JOIN main.opportunities o ON o.account_id = a.id
+                WHERE o.is_won GROUP BY a.name ORDER BY SUM(o.amount) DESC LIMIT 1)
+        END AS acct
+      )
+      SELECT
+        COUNT(*) FILTER (WHERE o.is_closed)                                     AS closed_deals,
+        ROUND(1.0 * COUNT(*) FILTER (WHERE o.is_won)
+              / NULLIF(COUNT(*) FILTER (WHERE o.is_closed), 0), 4)              AS win_rate,
+        COALESCE(SUM(o.amount) FILTER (WHERE o.is_won), 0)                      AS won_revenue,
+        COALESCE(SUM(o.amount) FILTER (WHERE NOT o.is_closed), 0)               AS open_pipeline
+      FROM main.opportunities o
+      JOIN main.accounts a ON o.account_id = a.id, resolved
+      WHERE a.name = resolved.acct
+
+  usage_kpis:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ account }}', '') IS NOT NULL THEN '{{ account }}'
+          ELSE (SELECT a.name FROM main.accounts a
+                JOIN main.opportunities o ON o.account_id = a.id
+                WHERE o.is_won GROUP BY a.name ORDER BY SUM(o.amount) DESC LIMIT 1)
+        END AS acct
+      )
+      SELECT
+        COUNT(DISTINCT u.id)                                                    AS users,
+        COUNT(d.id)                                                             AS documents,
+        ROUND(1.0 * COUNT(d.id) FILTER (WHERE d.status = 'completed')
+              / NULLIF(COUNT(d.id), 0), 4)                                      AS doc_completion_rate
+      FROM main.users u
+      LEFT JOIN main.documents d ON d.owner_user_id = u.id, resolved
+      WHERE u.company_name = resolved.acct
+
+  outcome_split:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ account }}', '') IS NOT NULL THEN '{{ account }}'
+          ELSE (SELECT a.name FROM main.accounts a
+                JOIN main.opportunities o ON o.account_id = a.id
+                WHERE o.is_won GROUP BY a.name ORDER BY SUM(o.amount) DESC LIMIT 1)
+        END AS acct
+      )
+      SELECT
+        CASE WHEN o.is_won THEN 'Won' ELSE 'Lost' END AS outcome,
+        COUNT(*) AS deals
+      FROM main.opportunities o
+      JOIN main.accounts a ON o.account_id = a.id, resolved
+      WHERE a.name = resolved.acct AND o.is_closed
+      GROUP BY outcome
+
+  plan_mix:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ account }}', '') IS NOT NULL THEN '{{ account }}'
+          ELSE (SELECT a.name FROM main.accounts a
+                JOIN main.opportunities o ON o.account_id = a.id
+                WHERE o.is_won GROUP BY a.name ORDER BY SUM(o.amount) DESC LIMIT 1)
+        END AS acct
+      )
+      SELECT
+        u.plan AS plan,
+        COUNT(*) AS users
+      FROM main.users u, resolved
+      WHERE u.company_name = resolved.acct
+      GROUP BY u.plan
+      ORDER BY users DESC
+
+  recent_deals:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ account }}', '') IS NOT NULL THEN '{{ account }}'
+          ELSE (SELECT a.name FROM main.accounts a
+                JOIN main.opportunities o ON o.account_id = a.id
+                WHERE o.is_won GROUP BY a.name ORDER BY SUM(o.amount) DESC LIMIT 1)
+        END AS acct
+      )
+      SELECT
+        o.name        AS deal_name,
+        o.stage_name  AS stage,
+        CASE WHEN o.is_won THEN 'Won' WHEN o.is_closed THEN 'Lost' ELSE 'Open' END AS outcome,
+        o.amount      AS amount,
+        CAST(o.close_at AS DATE) AS close_at
+      FROM main.opportunities o
+      JOIN main.accounts a ON o.account_id = a.id, resolved
+      WHERE a.name = resolved.acct
+      ORDER BY o.close_at DESC NULLS LAST
+      LIMIT 12
+
+  top_users:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ account }}', '') IS NOT NULL THEN '{{ account }}'
+          ELSE (SELECT a.name FROM main.accounts a
+                JOIN main.opportunities o ON o.account_id = a.id
+                WHERE o.is_won GROUP BY a.name ORDER BY SUM(o.amount) DESC LIMIT 1)
+        END AS acct
+      )
+      SELECT
+        u.first_name || ' ' || u.last_name      AS name,
+        u.job_title                             AS job_title,
+        u.plan                                  AS plan,
+        COUNT(d.id)                             AS documents
+      FROM main.users u
+      LEFT JOIN main.documents d ON d.owner_user_id = u.id, resolved
+      WHERE u.company_name = resolved.acct
+      GROUP BY u.first_name, u.last_name, u.job_title, u.plan
+      ORDER BY documents DESC
+      LIMIT 15
+
+charts:
+  account_name_kpi:
+    label: Account
+    query: header
+    type: kpi
+    value: account_name
+
+  industry_kpi:
+    label: Industry
+    query: header
+    type: kpi
+    value: industry
+
+  employees_kpi:
+    label: Employees
+    query: header
+    type: kpi
+    value: employees
+    style:
+      value:
+        format: integer
+
+  closed_deals_kpi:
+    label: Closed Deals
+    query: deal_kpis
+    type: kpi
+    value: closed_deals
+    style:
+      value:
+        format: integer
+
+  won_revenue_kpi:
+    label: Won Revenue
+    query: deal_kpis
+    type: kpi
+    value: won_revenue
+    style:
+      value:
+        format: currency_whole
+
+  win_rate_kpi:
+    label: Win Rate
+    query: deal_kpis
+    type: kpi
+    value: win_rate
+    style:
+      value:
+        format: percent
+
+  open_pipeline_kpi:
+    label: Open Pipeline
+    query: deal_kpis
+    type: kpi
+    value: open_pipeline
+    style:
+      value:
+        format: currency_whole
+
+  users_kpi:
+    label: Users
+    query: usage_kpis
+    type: kpi
+    value: users
+    style:
+      value:
+        format: integer
+
+  documents_kpi:
+    label: Documents
+    query: usage_kpis
+    type: kpi
+    value: documents
+    style:
+      value:
+        format: integer
+
+  outcome_split:
+    title: Won vs. Lost
+    query: outcome_split
+    type: donut
+    theta: deals
+    color: outcome
+
+  plan_mix:
+    title: Users by Plan
+    query: plan_mix
+    type: bar
+    x: plan
+    y: users
+    sort:
+      by: users
+      order: desc
+
+  recent_deals:
+    title: Recent Deals
+    query: recent_deals
+    type: table
+    style:
+      columns:
+        deal_name:
+          label: Deal
+        outcome: {}
+        amount:
+          format: currency_whole
+          align: right
+        close_at:
+          label: Closed
+
+  top_users:
+    title: People on this Account
+    query: top_users
+    type: table
+    style:
+      columns:
+        job_title:
+          label: Title
+        documents:
+          align: right
+
+rows:
+- text: |
+    [Revenue Ops](/revenue-ops/pipeline/win-loss-anatomy)  ·  [All Accounts](/revenue-ops/accounts/list)  ·  **Account 360**
+
+- height: 110
+  cols:
+  - account_name_kpi
+  - industry_kpi
+  - employees_kpi
+  - users_kpi
+  - documents_kpi
+
+- height: 110
+  cols:
+  - closed_deals_kpi
+  - won_revenue_kpi
+  - win_rate_kpi
+  - open_pipeline_kpi
+
+- height: 320
+  cols:
+  - width: "38%"
+    rows: [outcome_split]
+  - rows: [plan_mix]
+
+- cols: [recent_deals]
+
+- cols: [top_users]

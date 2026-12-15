@@ -1,0 +1,269 @@
+title: Support Agent Workload
+notes: Queue workload by agent and ticket type, with open-queue detail
+
+variables:
+  date_range:
+    input: daterange
+
+  priority:
+    input: multiselect
+    options:
+      static: [low, normal, high, urgent]
+
+  # Clicking a ticket_type cell in the tables below filters the board to that type.
+  ticket_type:
+    input: multiselect
+    options:
+      static: [incident, problem, question, task]
+
+queries:
+  workload_kpis:
+    sql: |
+      SELECT
+        AGG(open_tickets) AS open_tickets,
+        AGG(solved_tickets) AS solved_tickets,
+        ROUND(
+          AVG(
+            CASE
+              WHEN NOT status IN ('solved', 'closed')
+              THEN DATE_DIFF(
+                'DAY',
+                CAST(created_at AS DATE),
+                (
+                  SELECT
+                    CAST(MAX(updated_at) AS DATE)
+                  FROM main.tickets
+                )
+              )
+            END
+          ),
+          1
+        ) AS avg_open_age_days
+      FROM main.tickets
+      WHERE
+        {{ filter_date_range('created_at', date_range) }} AND {{ filter('priority', priority) }} AND {{ filter('ticket_type', ticket_type) }}
+
+  agent_count:
+    sql: |
+      SELECT
+        AGG(agents_on_record) AS agents_on_record
+      FROM main.employees
+      WHERE
+        NOT NULLIF(zendesk_user_id, '') IS NULL
+
+
+  workload_by_agent:
+    notes: One row per agent of record, plus the tickets nobody was assigned to.
+    sql: |
+      SELECT
+        CASE
+          WHEN NULLIF(t.assignee_id, '') IS NULL THEN 'Unassigned'
+          ELSE CONCAT(e.first_name, ' ', e.last_name)
+        END AS agent,
+        e.job_title,
+        COUNT(*) AS total_tickets,
+        COUNT(CASE WHEN t.status NOT IN ('solved', 'closed') THEN 1 END) AS open_tickets,
+        COUNT(CASE WHEN t.status IN ('solved', 'closed') THEN 1 END) AS solved_tickets,
+        1.0 * COUNT(CASE WHEN t.priority IN ('urgent', 'high') THEN 1 END) / NULLIF(COUNT(*), 0)
+          AS urgent_high_share
+      FROM main.tickets t
+      LEFT JOIN main.employees e ON e.zendesk_user_id = t.assignee_id
+      WHERE {{ filter_date_range('t.created_at', date_range) }}
+        AND {{ filter('t.priority', priority) }}
+        AND {{ filter('t.ticket_type', ticket_type) }}
+      GROUP BY 1, 2
+      ORDER BY total_tickets DESC
+
+  workload_by_type:
+    sql: |
+      WITH scoped AS (
+        SELECT
+          ticket_type,
+          priority,
+          status,
+          date_diff('day', CAST(created_at AS DATE), (SELECT CAST(MAX(updated_at) AS DATE) FROM main.tickets)) AS age_days
+        FROM main.tickets
+        WHERE {{ filter_date_range('created_at', date_range) }}
+          AND {{ filter('priority', priority) }}
+          AND {{ filter('ticket_type', ticket_type) }}
+      )
+      SELECT
+        ticket_type,
+        COUNT(*) AS total_tickets,
+        COUNT(CASE WHEN status NOT IN ('solved', 'closed') THEN 1 END) AS open_tickets,
+        ROUND(
+          AVG(CASE WHEN status NOT IN ('solved', 'closed') THEN age_days END),
+          1
+        ) AS avg_open_age_days,
+        1.0 * COUNT(CASE WHEN priority IN ('urgent', 'high') THEN 1 END) / NULLIF(COUNT(*), 0)
+          AS urgent_high_share
+      FROM scoped
+      GROUP BY ticket_type
+      ORDER BY open_tickets DESC
+
+  priority_mix:
+    sql: |
+      SELECT
+        priority,
+        AGG(ticket_count) AS ticket_count
+      FROM main.tickets
+      WHERE
+        {{ filter_date_range('created_at', date_range) }}
+      GROUP BY
+        priority
+      ORDER BY
+        ticket_count DESC
+
+  channel_mix:
+    sql: |
+      SELECT
+        via_channel,
+        AGG(ticket_count) AS ticket_count
+      FROM main.tickets
+      WHERE
+        {{ filter_date_range('created_at', date_range) }} AND {{ filter('priority', priority) }} AND {{ filter('ticket_type', ticket_type) }}
+      GROUP BY
+        via_channel
+      ORDER BY
+        ticket_count DESC
+
+  open_queue_detail:
+    sql: |
+      SELECT
+        id AS ticket_id,
+        subject,
+        ticket_type,
+        priority,
+        status,
+        via_channel,
+        date(created_at) AS created_date,
+        date_diff('day', CAST(created_at AS DATE), (SELECT CAST(MAX(updated_at) AS DATE) FROM main.tickets)) AS age_days
+      FROM main.tickets
+      WHERE status NOT IN ('solved', 'closed')
+        AND {{ filter_date_range('created_at', date_range) }}
+        AND {{ filter('priority', priority) }}
+        AND {{ filter('ticket_type', ticket_type) }}
+      ORDER BY age_days DESC
+      LIMIT 15
+
+charts:
+  open_tickets_kpi:
+    label: Open tickets
+    query: workload_kpis
+    type: kpi
+    value: open_tickets
+
+  solved_tickets_kpi:
+    label: Solved tickets
+    query: workload_kpis
+    type: kpi
+    value: solved_tickets
+
+  avg_open_age_kpi:
+    label: Avg open age (days)
+    query: workload_kpis
+    type: kpi
+    value: avg_open_age_days
+
+  agents_on_record_kpi:
+    label: Agents on record
+    query: agent_count
+    type: kpi
+    value: agents_on_record
+
+  workload_by_agent:
+    title: Workload by agent
+    query: workload_by_agent
+    type: table
+    style:
+      columns:
+        job_title:
+          label: Role
+        total_tickets:
+          label: Total
+          align: right
+        open_tickets:
+          label: Open
+          align: right
+        solved_tickets:
+          label: Solved
+          align: right
+        urgent_high_share:
+          label: Urgent + high share
+          format: percent_whole
+          align: right
+
+  workload_by_type:
+    title: Workload by ticket type
+    query: workload_by_type
+    type: table
+    style:
+      columns:
+        ticket_type:
+          label: Type
+        total_tickets:
+          label: Total
+          align: right
+        open_tickets:
+          label: Open
+          align: right
+        avg_open_age_days:
+          label: Avg open age (days)
+          format: integer
+          align: right
+        urgent_high_share:
+          label: Urgent + High Share
+          format: percent_whole
+          align: right
+
+  priority_mix:
+    title: Ticket priority mix
+    query: priority_mix
+    type: bar
+    x: priority
+    y: ticket_count
+
+  channel_mix:
+    title: Intake by channel
+    query: channel_mix
+    type: bar
+    x: via_channel
+    y: ticket_count
+
+  open_queue_detail:
+    title: Open queue, oldest first
+    query: open_queue_detail
+    type: table
+    link: /customer-support/tickets/detail?id={{ ticket_id }}
+    style:
+      columns:
+        age_days:
+          label: Age (days)
+          align: right
+
+rows:
+- cols:
+  - width: "48%"
+    text: |
+      Dundersign's Zendesk workspace has **{{ queries.agent_count.one.agents_on_record }}** agents of record,
+      and every ticket from their first assignment onward belongs to one of them; tickets from before
+      that are **Unassigned**. The agent table splits the load between them, including how much of each
+      agent's queue is urgent or high priority. Underneath it, workload by **ticket type** ranks segments by
+      open volume, how long they've been sitting, and how much of that load is urgent or high priority.
+  - width: "52%"
+    rows:
+    - cols: [open_tickets_kpi, solved_tickets_kpi]
+    - cols: [avg_open_age_kpi, agents_on_record_kpi]
+
+- cols:
+  - workload_by_agent
+
+- cols:
+  - workload_by_type
+
+- cols:
+  - priority_mix
+  - channel_mix
+
+- cols:
+  - open_queue_detail

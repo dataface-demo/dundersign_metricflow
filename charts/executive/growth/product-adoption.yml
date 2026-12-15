@@ -1,0 +1,225 @@
+title: Product Adoption Growth
+notes: How document volume and active usage have scaled since launch, and how deeply active users engage month
+  to month.
+
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  # Exclude the current (in-progress) month everywhere below so a partial month
+  # never reads as a growth slowdown.
+  monthly_growth:
+    sql: |
+      WITH anchor AS (
+        SELECT
+          AGG(first_full) AS first_full,
+          AGG(current_month) AS current_month
+        FROM main_serving.daily_metrics
+      ), monthly AS (
+        SELECT
+          DATE_TRUNC('MONTH', dm.date) AS month,
+          SUM(dm.documents_created) AS docs,
+          SUM(dm.active_users) AS active_users
+        FROM main_serving.daily_metrics AS dm, anchor
+        WHERE
+          dm.date >= anchor.first_full AND dm.date < anchor.current_month AND {{ filter_date_range('dm.date', date_range) }}
+        GROUP BY
+          1
+      )
+      SELECT
+        month,
+        'Documents Created' AS metric,
+        docs AS value
+      FROM monthly
+      UNION ALL
+      SELECT
+        month,
+        'Active Users' AS metric,
+        active_users AS value
+      FROM monthly
+      ORDER BY
+        1,
+        2
+
+  engagement_depth:
+    sql: |
+      WITH anchor AS (
+        SELECT
+          AGG(first_full) AS first_full,
+          AGG(current_month) AS current_month
+        FROM main_serving.daily_metrics
+      )
+      SELECT
+        DATE_TRUNC('MONTH', dm.date) AS month,
+        ROUND(SUM(dm.documents_created) * 1.0 / NULLIF(SUM(dm.active_users), 0), 2) AS docs_per_active_user
+      FROM main_serving.daily_metrics AS dm, anchor
+      WHERE
+        dm.date >= anchor.first_full AND dm.date < anchor.current_month AND {{ filter_date_range('dm.date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  kpis:
+    sql: |
+      WITH anchor AS (
+        SELECT
+          AGG(first_full) AS first_full,
+          AGG(current_month) AS current_month
+        FROM main_serving.daily_metrics
+      ), latest AS (
+        SELECT
+          SUM(dm.active_users) AS active_users,
+          SUM(dm.documents_created) AS docs,
+          ROUND(SUM(dm.documents_created) * 1.0 / NULLIF(SUM(dm.active_users), 0), 2) AS docs_per_user
+        FROM main_serving.daily_metrics AS dm, anchor
+        WHERE
+          DATE_TRUNC('MONTH', dm.date) = anchor.current_month - INTERVAL '1' MONTH
+      ), alltime AS (
+        SELECT
+          SUM(dm.documents_created) AS total_docs
+        FROM main_serving.daily_metrics AS dm, anchor
+        WHERE
+          dm.date >= anchor.first_full AND dm.date < anchor.current_month
+      )
+      SELECT
+        latest.active_users,
+        latest.docs,
+        latest.docs_per_user,
+        alltime.total_docs
+      FROM latest, alltime
+
+  monthly_table:
+    sql: |
+      WITH anchor AS (
+        SELECT
+          AGG(first_full) AS first_full,
+          AGG(current_month) AS current_month
+        FROM main_serving.daily_metrics
+      )
+      SELECT
+        DATE_TRUNC('MONTH', dm.date) AS month,
+        SUM(dm.active_users) AS active_users,
+        SUM(dm.documents_created) AS documents_created,
+        SUM(dm.documents_completed) AS documents_completed,
+        ROUND(SUM(dm.documents_created) * 1.0 / NULLIF(SUM(dm.active_users), 0), 2) AS docs_per_active_user
+      FROM main_serving.daily_metrics AS dm, anchor
+      WHERE
+        dm.date >= anchor.first_full AND dm.date < anchor.current_month AND {{ filter_date_range('dm.date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+charts:
+  k_active_users:
+    label: Active Users (last full month)
+    query: kpis
+    type: kpi
+    value: active_users
+
+  k_docs:
+    label: Documents Created (last full month)
+    query: kpis
+    type: kpi
+    value: docs
+
+  k_docs_per_user:
+    label: Docs per Active User
+    query: kpis
+    type: kpi
+    value: docs_per_user
+
+  k_total_docs:
+    label: Total Documents (all-time)
+    query: kpis
+    type: kpi
+    value: total_docs
+
+  growth_area:
+    title: "Documents & Active Users: Monthly Growth"
+    subtitle: Steep ramp through the first year, then a plateau with seasonal peaks
+    query: monthly_growth
+    type: area
+    x: month
+    y: value
+    color: metric
+    style:
+      stack: zero
+
+  engagement_line:
+    title: Engagement Depth
+    subtitle: Documents created per active user, by month
+    query: engagement_depth
+    type: line
+    x: month
+    y: docs_per_active_user
+
+  engagement_callout:
+    type: callout
+    title: Engagement peaks in December and March
+    message: >
+      Docs-per-user peaks in December and, secondarily, in March. Both months
+      run well above the typical month. Active users are no more numerous
+      during these peaks, but they each create more documents. The
+      pattern is softening as the base matures: a recent non-seasonal month
+      reached a similarly elevated level with no obvious driver behind it.
+
+  monthly_table:
+    title: Monthly Adoption Detail
+    query: monthly_table
+    type: table
+    style:
+      columns:
+        month:
+          format: "%Y-%m"
+        active_users:
+          label: Active Users
+          align: right
+        documents_created:
+          label: Created
+          align: right
+        documents_completed:
+          label: Completed
+          align: right
+        docs_per_active_user:
+          label: Docs/User
+          format: number_full
+          align: right
+
+rows:
+- text: |
+    **Go deeper:** [Sessions](/product-analytics/engagement/sessions)  ·  [Retention](/product-analytics/engagement/retention)  ·  [Document Volume](/product-analytics/documents/volume)
+
+  # Hero-first: the engagement-depth line leads full-width, no numbers above it.
+- height: 220
+  cols: [engagement_line]
+
+  # The dual-series growth area moves down, still paired with the
+  # seasonal-peak callout.
+- height: 280
+  cols:
+  - width: "58%"
+    rows: [growth_area]
+  - rows: [engagement_callout]
+
+  # Framing prose beside the KPI cluster, height-matched so neither column
+  # leaves dead space; the detail table moved to its own full-width row.
+- cols:
+  - width: "42%"
+    text: >
+      Product usage has scaled sharply since the first full month on
+      record: monthly active users climbed from a low base in the opening
+      month to a much larger, steady base since, with documents created
+      settling into a strong multi-thousand-a-month range once the ramp
+      leveled off. Two seasonal peaks (December and March) show both
+      volume and depth of engagement spiking together. Both edge months
+      are excluded from every figure above: the first opens mid-month
+      and the current one is still in progress.
+  - width: "58%"
+    rows:
+    - cols: [k_active_users, k_docs]
+    - cols: [k_docs_per_user, k_total_docs]
+- cols:
+  - monthly_table

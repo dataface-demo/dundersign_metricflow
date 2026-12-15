@@ -1,0 +1,405 @@
+title: Welcome to Dundersign
+notes: What Dundersign is, who's on the sales floor, and a tour of the chart types you can build against this
+  warehouse.
+
+# The front door for the Dundersign example. Logo and hero art are inlined as
+# base64 SVG data URIs rather than files under charts/assets/: relative image
+# paths only resolve when a server is serving the boards tree, so a file-based
+# logo would silently vanish from `dct render --format png|pdf|svg` output. The
+# inlined SVG carries `font-family: "Inter Variable, Inter, sans-serif"`: the
+# first name is the bundled face PNG/PDF export draws with, the second is the
+# webfont the HTML output loads.
+
+queries:
+  # The Scranton sales floor, ranked by closed-won revenue. Dwight, Jim, and
+  # Andy from the original Dunder Mifflin crew lead the roster.
+  top_rep:
+    sql: |
+      SELECT
+        owner_name AS rep,
+        AGG(won_cnt) AS won_deals,
+        AGG(won_revenue) AS won_amount,
+        AGG(win_rate_metric) AS win_rate
+      FROM main.opportunities
+      GROUP BY
+        1
+      HAVING
+        SUM(amount) FILTER(WHERE
+          is_won) > 0
+      ORDER BY
+        won_amount DESC
+      LIMIT 1
+
+  rep_earnings:
+    sql: |
+      SELECT
+        owner_name,
+        AGG(won_revenue) AS won_amount
+      FROM main.opportunities
+      GROUP BY
+        1
+      HAVING
+        SUM(amount) FILTER(WHERE
+          is_won) > 0
+      ORDER BY
+        won_amount DESC
+      LIMIT 5
+
+  rep_scorecard:
+    sql: |
+      SELECT
+        owner_name,
+        AGG(won_cnt) AS won_deals,
+        AGG(won_revenue) AS won_amount,
+        AGG(win_rate_metric) AS win_rate,
+        AGG(open_amount) AS open_amount
+      FROM main.opportunities
+      GROUP BY
+        1
+      HAVING
+        SUM(amount) FILTER(WHERE
+          is_won) > 0
+      ORDER BY
+        won_amount DESC
+      LIMIT 5
+
+  # daily_metrics starts mid-month and stops on the current day, so the first
+  # and last calendar months are partial. Trimming to whole months keeps the
+  # trend charts free of cliffs that look like a collapse but are just a short
+  # month. Every time-series query below shares these bounds.
+  monthly_documents:
+    sql: |
+      WITH bounds AS (
+        SELECT
+          AGG(first_full) AS first_full,
+          AGG(current_month) AS last_partial
+        FROM main_serving.daily_metrics
+      )
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        SUM(documents_created) AS documents_created
+      FROM main_serving.daily_metrics, bounds
+      WHERE
+        date >= bounds.first_full AND date < bounds.last_partial
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  monthly_sessions:
+    sql: |
+      WITH bounds AS (
+        SELECT
+          AGG(first_full) AS first_full,
+          AGG(current_month) AS last_partial
+        FROM main_serving.daily_metrics
+      )
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        SUM(sessions) AS sessions
+      FROM main_serving.daily_metrics, bounds
+      WHERE
+        date >= bounds.first_full AND date < bounds.last_partial
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  # Every document is either fully signed or still out with a recipient, so the
+  # two statuses are a true part-to-whole over the full document population.
+  document_status:
+    sql: |
+      SELECT
+        CASE status
+          WHEN 'completed'
+          THEN 'Fully signed'
+          WHEN 'sent'
+          THEN 'Out for signature'
+          ELSE status /* surface any new status verbatim rather than nulling it */
+        END AS signing_state,
+        AGG(total_documents) AS documents
+      FROM main.documents
+      GROUP BY
+        1
+      ORDER BY
+        documents DESC
+
+  # One point per week rather than per day: ~70 marks reads as a cloud at this
+  # chart height, where ~500 daily points would just be a smear.
+  weekly_activity:
+    sql: |
+      WITH bounds AS (
+        SELECT
+          AGG(first_full) AS first_full,
+          AGG(current_month) AS last_partial
+        FROM main_serving.daily_metrics
+      )
+      SELECT
+        DATE_TRUNC('WEEK', date) AS week,
+        SUM(sessions) AS sessions,
+        SUM(documents_created) AS documents_created,
+        ROUND(AVG(active_users), 0) AS avg_active_users
+      FROM main_serving.daily_metrics, bounds
+      WHERE
+        date >= bounds.first_full AND date < bounds.last_partial
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+charts:
+  top_rep_kpi:
+    label: Top Rep
+    query: top_rep
+    type: kpi
+    value: rep
+    link: /revenue-ops/reps/detail?rep={{ rep }}
+
+  top_rep_revenue_kpi:
+    label: Won Revenue
+    query: top_rep
+    type: kpi
+    value: won_amount
+    style:
+      value:
+        format: currency_whole
+    support:
+      value: won_deals
+      label: deals closed
+
+  top_rep_winrate_kpi:
+    label: Win Rate
+    query: top_rep
+    type: kpi
+    value: win_rate
+    style:
+      value:
+        format: percent
+
+  sales_floor_callout:
+    type: callout
+    title: Dwight leads the board
+    message: >
+      Leads the floor on closed-won revenue and deals won, ahead of Jim
+      Halpert on both, and still carrying the most open pipeline. Assistant
+      to the Regional Manager, and the best salesman on the floor.
+    style:
+      tone: positive
+
+  rep_earnings_bar:
+    title: Won Revenue by Rep
+    subtitle: The Scranton sales floor, ranked. Click a bar for that rep's full board
+    query: rep_earnings
+    type: bar
+    x: owner_name
+    y: won_amount
+    sort:
+      by: won_amount
+      order: desc
+    link: /revenue-ops/reps/detail?rep={{ x }}
+    height: 260
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+  rep_scorecard_table:
+    title: Rep Scorecard
+    query: rep_scorecard
+    type: table
+    link: /revenue-ops/reps/detail?rep={{ owner_name }}
+    style:
+      columns:
+        owner_name:
+          label: Rep
+        won_deals:
+          label: Won
+          format: ",d"
+          align: right
+        won_amount:
+          label: Revenue
+          format: currency_whole
+          align: right
+        win_rate:
+          label: Win Rate
+          format: percent
+          align: right
+        open_amount:
+          label: Open Pipeline
+          format: currency_whole
+          align: right
+
+  documents_line:
+    title: Documents Created per Month
+    query: monthly_documents
+    type: line
+    x: month
+    y: documents_created
+    height: 240
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  sessions_area:
+    title: Sessions per Month
+    query: monthly_sessions
+    type: area
+    x: month
+    y: sessions
+    height: 240
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  signing_state_donut:
+    title: Signed vs Still Out
+    query: document_status
+    type: donut
+    theta: documents
+    color: signing_state
+    height: 260
+    total:
+      label: documents
+
+  activity_scatter:
+    title: Documents vs Sessions, by Week
+    query: weekly_activity
+    type: scatter
+    x: sessions
+    y: documents_created
+    size: avg_active_users
+    x_label: Sessions
+    y_label: Documents Created
+    height: 260
+    style:
+      axis_x:
+        labels:
+          format: integer
+      axis_y:
+        labels:
+          format: integer
+
+rows:
+- cols:
+  - width: "42%"
+    text: |
+      ![Dundersign e-signature, inc.](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MTIgMTI4IiB3aWR0aD0iNDEyIiBoZWlnaHQ9IjEyOCI+CiAgPHJlY3QgeD0iOCIgeT0iOCIgd2lkdGg9IjExMiIgaGVpZ2h0PSIxMTIiIHJ4PSIyNiIgZmlsbD0iIzFCNEY4QSIvPgogIDxwYXRoIGQ9Ik0zNiAyNiBIODAgTDEwMCA0NiBWMTAyIEgzNiBaIiBmaWxsPSIjRkFGN0YwIi8+CiAgPHBhdGggZD0iTTgwIDI2IEwxMDAgNDYgSDgwIFoiIGZpbGw9IiNDQkJGQTgiLz4KICA8cmVjdCB4PSI0NiIgeT0iNTYiIHdpZHRoPSI0NCIgaGVpZ2h0PSIzLjUiIHJ4PSIxLjc1IiBmaWxsPSIjQ0VDMUFCIi8+CiAgPHJlY3QgeD0iNDYiIHk9IjY1IiB3aWR0aD0iMzAiIGhlaWdodD0iMy41IiByeD0iMS43NSIgZmlsbD0iI0NFQzFBQiIvPgogIDxwYXRoIGQ9Ik00NCA4OCBDNTAgNzQgNTQgOTAgNTggODAgUzYyIDY2IDY2IDgyIFM3MiA5MiA3OCA3OCBDODIgNzAgODYgNzYgOTIgODAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzFCNEY4QSIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cmVjdCB4PSI0NCIgeT0iOTQiIHdpZHRoPSI0OCIgaGVpZ2h0PSIyIiByeD0iMSIgZmlsbD0iI0RERDNDMCIvPgogIDx0ZXh0IHg9IjE0NiIgeT0iNzIiIGZvbnQtZmFtaWx5PSJJbnRlciBWYXJpYWJsZSwgSW50ZXIsIHNhbnMtc2VyaWYiIGZvbnQtc2l6ZT0iNDYiIGZvbnQtd2VpZ2h0PSI3MDAiIGZpbGw9IiMxQjRGOEEiIGxldHRlci1zcGFjaW5nPSItMC41Ij5EdW5kZXJzaWduPC90ZXh0PgogIDx0ZXh0IHg9IjE0OCIgeT0iOTgiIGZvbnQtZmFtaWx5PSJJbnRlciBWYXJpYWJsZSwgSW50ZXIsIHNhbnMtc2VyaWYiIGZvbnQtc2l6ZT0iMTUiIGZvbnQtd2VpZ2h0PSI1MDAiIGZpbGw9IiM5MTg4NzgiIGxldHRlci1zcGFjaW5nPSIzLjIiPkUtU0lHTkFUVVJFLCBJTkMuPC90ZXh0Pgo8L3N2Zz4K){width=412 height=128}
+  - width: "58%"
+    text: |
+      Dundersign started out as **Dunder Mifflin**, a mid-market paper
+      company with a branch in Scranton, Pennsylvania. When the paper
+      business stopped growing, the Scranton branch did the only sensible
+      thing available to it: it went technical. Same sales floor, same
+      annual beach day, same coffee-stained conference room, except that the
+      product is now an e-signature platform, and the paper is a PDF.
+
+- text: |
+    ## From paper to pixels
+
+- cols:
+  - width: "46%"
+    text: |
+      The company sells document signing: customers upload a contract,
+      Dundersign routes it to the people who have to sign it, and tracks
+      every view, signature, and completion along the way. Sales still runs
+      on quota out of Scranton. Support still answers the phone. There is
+      still an HR system nobody enjoys using.
+
+      Everything on these boards comes out of one warehouse, built the
+      way a real analytics stack is: **faketran** generates raw
+      connector-shaped tables (Salesforce, Stripe, Zendesk, HubSpot, Workday,
+      Greenhouse, NetSuite, QuickBooks, plus Dundersign's own app database),
+      **dbt** models them into a silver layer, and every board under
+      `charts/` is plain YAML on top. No BI server and no drag-and-drop:
+      the board *is* the file, and it lives in git next to the models
+      it queries.
+  - width: "54%"
+    text: |
+      ![A paper company that became an e-signature company](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA3MjAgMjAwIiB3aWR0aD0iNzIwIiBoZWlnaHQ9IjIwMCI+CiAgPCEtLSBMZWZ0OiB0aGUgcGFwZXIgZXJhIOKAlCBhIGxlYW5pbmcgc3RhY2sgb2YgcnVsZWQgc2hlZXRzIC0tPgogIDxnPgogICAgPGcgdHJhbnNmb3JtPSJyb3RhdGUoLTcgOTUgMTEwKSI+CiAgICAgIDxyZWN0IHg9IjQwIiB5PSI0MiIgd2lkdGg9IjEwNCIgaGVpZ2h0PSIxMzQiIHJ4PSI1IiBmaWxsPSIjRjBFQURDIiBzdHJva2U9IiNEREQzQzAiIHN0cm9rZS13aWR0aD0iMS41Ii8+CiAgICA8L2c+CiAgICA8ZyB0cmFuc2Zvcm09InJvdGF0ZSgtMi41IDEwMCAxMDgpIj4KICAgICAgPHJlY3QgeD0iNTIiIHk9IjM0IiB3aWR0aD0iMTA0IiBoZWlnaHQ9IjEzNCIgcng9IjUiIGZpbGw9IiNGNUYyRUIiIHN0cm9rZT0iI0RERDNDMCIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KICAgIDwvZz4KICAgIDxnIHRyYW5zZm9ybT0icm90YXRlKDMuNSAxMDggMTA0KSI+CiAgICAgIDxyZWN0IHg9IjY0IiB5PSIyOCIgd2lkdGg9IjEwNCIgaGVpZ2h0PSIxMzQiIHJ4PSI1IiBmaWxsPSIjRkFGN0YwIiBzdHJva2U9IiNDRUMxQUIiIHN0cm9rZS13aWR0aD0iMS41Ii8+CiAgICAgIDxyZWN0IHg9Ijc4IiB5PSI1MiIgd2lkdGg9Ijc2IiBoZWlnaHQ9IjQiIHJ4PSIyIiBmaWxsPSIjREREM0MwIi8+CiAgICAgIDxyZWN0IHg9Ijc4IiB5PSI2NiIgd2lkdGg9Ijc2IiBoZWlnaHQ9IjQiIHJ4PSIyIiBmaWxsPSIjREREM0MwIi8+CiAgICAgIDxyZWN0IHg9Ijc4IiB5PSI4MCIgd2lkdGg9IjUyIiBoZWlnaHQ9IjQiIHJ4PSIyIiBmaWxsPSIjREREM0MwIi8+CiAgICAgIDxyZWN0IHg9Ijc4IiB5PSIxMTIiIHdpZHRoPSI2MCIgaGVpZ2h0PSIyLjUiIHJ4PSIxLjI1IiBmaWxsPSIjQ0VDMUFCIi8+CiAgICAgIDxwYXRoIGQ9Ik04MCAxMDggQzg4IDk2IDkzIDExNiAxMDEgMTAyIFMxMTQgOTYgMTI2IDExMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjOTE4ODc4IiBzdHJva2Utd2lkdGg9IjMuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgICA8L2c+CiAgPC9nPgoKICA8IS0tIE1pZGRsZTogdGhlIHBpdm90IC0tPgogIDxnIHN0cm9rZT0iI0NFQzFBQiIgZmlsbD0ibm9uZSI+CiAgICA8cGF0aCBkPSJNMjMyIDEwMCBIMzIyIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1kYXNoYXJyYXk9IjEwIDkiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogICAgPHBhdGggZD0iTTMxOCA4NCBMMzQwIDEwMCBMMzE4IDExNiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8L2c+CgogIDwhLS0gUmlnaHQ6IHRoZSBlLXNpZ25hdHVyZSBlcmEg4oCUIGEgc2lnbmVkIGRvY3VtZW50IG9uIHNjcmVlbiAtLT4KICA8Zz4KICAgIDxyZWN0IHg9IjM5MiIgeT0iMjYiIHdpZHRoPSIyNzIiIGhlaWdodD0iMTUwIiByeD0iMTQiIGZpbGw9IiMxQjRGOEEiLz4KICAgIDxyZWN0IHg9IjQwNiIgeT0iNDAiIHdpZHRoPSIyNDQiIGhlaWdodD0iMTIyIiByeD0iNyIgZmlsbD0iI0ZBRjdGMCIvPgogICAgPHJlY3QgeD0iNDI0IiB5PSI1OCIgd2lkdGg9IjEzMiIgaGVpZ2h0PSI1IiByeD0iMi41IiBmaWxsPSIjQ0VDMUFCIi8+CiAgICA8cmVjdCB4PSI0MjQiIHk9Ijc0IiB3aWR0aD0iMTk2IiBoZWlnaHQ9IjQiIHJ4PSIyIiBmaWxsPSIjREREM0MwIi8+CiAgICA8cmVjdCB4PSI0MjQiIHk9Ijg3IiB3aWR0aD0iMTk2IiBoZWlnaHQ9IjQiIHJ4PSIyIiBmaWxsPSIjREREM0MwIi8+CiAgICA8cmVjdCB4PSI0MjQiIHk9IjEwMCIgd2lkdGg9IjE0MCIgaGVpZ2h0PSI0IiByeD0iMiIgZmlsbD0iI0RERDNDMCIvPgogICAgPHJlY3QgeD0iNDI0IiB5PSIxNDIiIHdpZHRoPSIxMDQiIGhlaWdodD0iMi41IiByeD0iMS4yNSIgZmlsbD0iI0NFQzFBQiIvPgogICAgPHBhdGggZD0iTTQyNyAxMzggQzQzNyAxMjAgNDQzIDE0NiA0NTMgMTI2IFM0NzAgMTE4IDQ4NiAxMzciIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzFCNEY4QSIgc3Ryb2tlLXdpZHRoPSI0LjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogICAgPCEtLSBzaWduZWQgc2VhbCAtLT4KICAgIDxjaXJjbGUgY3g9IjYyOCIgY3k9IjE0NiIgcj0iMzAiIGZpbGw9IiNGQUY3RjAiLz4KICAgIDxjaXJjbGUgY3g9IjYyOCIgY3k9IjE0NiIgcj0iMjQiIGZpbGw9IiMyRTdENUIiLz4KICAgIDxwYXRoIGQ9Ik02MTcgMTQ2IEw2MjUgMTU0IEw2NDAgMTM4IiBmaWxsPSJub25lIiBzdHJva2U9IiNGQUY3RjAiIHN0cm9rZS13aWR0aD0iNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+CiAgPC9nPgoKICA8IS0tIFN0YWdlIGxhYmVscyAtLT4KICA8ZyBmb250LWZhbWlseT0iSW50ZXIgVmFyaWFibGUsIEludGVyLCBzYW5zLXNlcmlmIiBmb250LXNpemU9IjE1IiBmb250LXdlaWdodD0iNjAwIiBmaWxsPSIjOTE4ODc4IiBsZXR0ZXItc3BhY2luZz0iMS42IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj4KICAgIDx0ZXh0IHg9IjExMiIgeT0iMTk2Ij5QQVBFUjwvdGV4dD4KICAgIDx0ZXh0IHg9IjUyOCIgeT0iMTk2Ij5QSVhFTFM8L3RleHQ+CiAgPC9nPgo8L3N2Zz4K){width=720 height=200}
+
+- text: |
+    ---
+
+    ## Meet the sales floor
+
+    The Scranton sales team survived the pivot, and Dwight, Jim, and Andy
+    still anchor the top of the leaderboard, joined by newer hires filling
+    out the rest of the roster. This is a small slice of
+    [Rep Leaderboard](/revenue-ops/reps/rep-leaderboard). Every opportunity
+    carries its owning rep, so revenue, win rate, and open pipeline all score
+    per person. Click any rep to land on their
+    [Rep 360](/revenue-ops/reps/detail) board.
+
+- cols: [top_rep_kpi, top_rep_revenue_kpi, top_rep_winrate_kpi]
+
+- cols:
+  - width: "56%"
+    rows: [rep_earnings_bar]
+  - width: "44%"
+    rows: [sales_floor_callout]
+
+- rows: [rep_scorecard_table]
+
+- text: |
+    ---
+
+    ## Charts you could try
+
+    Every chart above is a dozen lines of YAML over a SQL query. Here are four
+    more shapes worth reaching for, each with the board where Dundersign uses
+    it for real.
+
+- cols:
+  - width: "50%"
+    rows: [documents_line]
+    text: |
+      **`line`**: for anything with a date on the x-axis. Document creation
+      ramped from a standing start in fall 2025 and stepped up sharply that
+      December. The full treatment, with a date-range control, is on
+      [Document Volume](/product-analytics/documents/volume).
+  - width: "50%"
+    rows: [sessions_area]
+    text: |
+      **`area`**: a line with the region under it filled, for volume you
+      want to read as accumulation rather than a rate. Session trends get
+      the long version on
+      [Sessions](/product-analytics/engagement/sessions).
+
+- cols:
+  - width: "50%"
+    rows: [signing_state_donut]
+    text: |
+      **`donut`**: part-to-whole across a few categories, with the total in
+      the hole. Just under half of every document Dundersign has ever created
+      has come back fully signed; the rest is still sitting with somebody.
+      The funnel behind that number is on
+      [Completion](/product-analytics/signing/completion).
+  - width: "50%"
+    rows: [activity_scatter]
+    text: |
+      **`scatter`**: two measures against each other, with `size` as a third
+      channel. Busy weeks are busy across the board: more sessions, more
+      documents, more people logged in. The same idea at month grain is on
+      [Operations Pulse](/executive/health/operations-pulse).
+
+- text: |
+    Also available and used across this project: **`table`** (with per-column
+    formats and row links), **`kpi`** (a single number with an optional
+    support line), **`callout`** (an annotated highlight, the green box
+    above), **`heatmap`**, **`boxplot`**, **`histogram`**, **`spark_bar`**, and
+    the map family. Every one of them is a `type:` on a chart, and every chart
+    names a `query:`.
+
+    ---
+
+    ## Where to go next
+
+    | Section | What's in it |
+    | --- | --- |
+    | [Executive](/executive/overview/state-of-business) | The cross-source briefing: growth, revenue, concentration, support load |
+    | [Revenue Ops](/revenue-ops/reps/rep-leaderboard) | Salesforce and Stripe: pipeline, bookings, reps, accounts, subscriptions |
+    | [Product Analytics](/product-analytics/documents/volume) | Documents, templates, signing funnels, engagement |
+    | [Customer Support](/customer-support/backlog/workload) | Zendesk: backlog, SLA, CSAT, agent workload |
+    | [People & Talent](/people-talent/headcount/overview) | Workday: headcount, org, pay bands, recruiting |

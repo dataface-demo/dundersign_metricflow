@@ -1,0 +1,502 @@
+title: MRR Movement
+notes: >
+  Monthly recurring revenue on a normalized (annual-billing-adjusted) basis:
+  the new-vs-churn bridge, the weekly cadence beneath it, and the plan mix driving it.
+
+# date_range scopes the new-vs-churn bridge queries (each period's activity is
+# independent, so filtering is safe). The cumulative-total queries (kpis,
+# mrr_trend, mrr_by_plan, active_subs_trend, mrr_table) are left unfiltered:
+# their running totals must start from true history or "current MRR" would
+# understate the book.
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  kpis:
+    sql: |
+      -- new_m and churn_m are already aggregated to month grain, so the FULL OUTER JOIN on month is 1:1.
+      WITH sub_mrr AS (
+        SELECT id, status, start_date_at, canceled_at,
+          CASE
+            WHEN price_id = 'price_professional_monthly' THEN 15.0
+            WHEN price_id = 'price_professional_annual' THEN 12.0
+            ELSE (
+              SELECT SUM(CASE WHEN price_id = 'price_professional_monthly' THEN 15.0
+                              WHEN price_id = 'price_professional_annual' THEN 12.0 ELSE 0 END)
+                   / NULLIF(COUNT(*) FILTER (WHERE price_id IS NOT NULL), 0)
+              FROM main.subscriptions WHERE status = 'active'
+            )
+          END AS mrr
+        FROM main.subscriptions
+      ),
+      new_m AS (
+        SELECT date_trunc('month', start_date_at) AS month, SUM(mrr) AS new_mrr FROM sub_mrr GROUP BY 1
+      ),
+      churn_m AS (
+        SELECT date_trunc('month', canceled_at) AS month, SUM(mrr) AS churn_mrr
+        FROM sub_mrr WHERE status = 'canceled' GROUP BY 1
+      ),
+      bridge AS (
+        SELECT COALESCE(n.month, c.month) AS month,
+          COALESCE(n.new_mrr, 0) AS new_mrr, -COALESCE(c.churn_mrr, 0) AS churn_mrr
+        FROM new_m n FULL OUTER JOIN churn_m c ON n.month = c.month
+      ),
+      totals AS (
+        SELECT month, new_mrr, churn_mrr,
+          SUM(new_mrr + churn_mrr) OVER (ORDER BY month ROWS UNBOUNDED PRECEDING) AS total_mrr
+        FROM bridge
+      )
+      SELECT
+        total_mrr AS current_mrr,
+        total_mrr * 12 AS arr,
+        total_mrr - LAG(total_mrr) OVER (ORDER BY month) AS mrr_delta,
+        new_mrr AS new_mrr_latest,
+        churn_mrr AS churn_mrr_latest,
+        (SELECT COUNT(*) FROM main.subscriptions WHERE status = 'active') AS active_subscribers
+      FROM totals
+      ORDER BY month DESC
+      LIMIT 1
+  mrr_bridge_melted:
+    notes: Monthly new MRR (added at each subscription start) and churned MRR (removed at each cancellation),
+      normalized so annual plans count at their monthly-equivalent value. Long format for a stacked bar.
+    sql: |
+      WITH sub_mrr AS (
+        SELECT id, status, start_date_at, canceled_at,
+          CASE
+            WHEN price_id = 'price_professional_monthly' THEN 15.0
+            WHEN price_id = 'price_professional_annual' THEN 12.0
+            ELSE (
+              SELECT SUM(CASE WHEN price_id = 'price_professional_monthly' THEN 15.0
+                              WHEN price_id = 'price_professional_annual' THEN 12.0 ELSE 0 END)
+                   / NULLIF(COUNT(*) FILTER (WHERE price_id IS NOT NULL), 0)
+              FROM main.subscriptions WHERE status = 'active'
+            )
+          END AS mrr
+        FROM main.subscriptions
+      ),
+      new_m AS (
+        SELECT date_trunc('month', start_date_at) AS month, SUM(mrr) AS new_mrr FROM sub_mrr
+        WHERE {{ filter_date_range('start_date_at', date_range) }}
+        GROUP BY 1
+      ),
+      churn_m AS (
+        SELECT date_trunc('month', canceled_at) AS month, SUM(mrr) AS churn_mrr
+        FROM sub_mrr
+        WHERE status = 'canceled' AND {{ filter_date_range('canceled_at', date_range) }}
+        GROUP BY 1
+      ),
+      bridge AS (
+        SELECT COALESCE(n.month, c.month) AS month,
+          COALESCE(n.new_mrr, 0) AS new_mrr, -COALESCE(c.churn_mrr, 0) AS churn_mrr
+        FROM new_m n FULL OUTER JOIN churn_m c ON n.month = c.month
+      )
+      SELECT month, 'New MRR' AS series, new_mrr AS value FROM bridge
+      UNION ALL
+      SELECT month, 'Churn MRR (est.)' AS series, churn_mrr AS value FROM bridge
+      ORDER BY 1, 2
+  mrr_trend:
+    sql: |
+      -- new_m and churn_m are already aggregated to month grain, so the FULL OUTER JOIN on month is 1:1.
+      WITH sub_mrr AS (
+        SELECT id, status, start_date_at, canceled_at,
+          CASE
+            WHEN price_id = 'price_professional_monthly' THEN 15.0
+            WHEN price_id = 'price_professional_annual' THEN 12.0
+            ELSE (
+              SELECT SUM(CASE WHEN price_id = 'price_professional_monthly' THEN 15.0
+                              WHEN price_id = 'price_professional_annual' THEN 12.0 ELSE 0 END)
+                   / NULLIF(COUNT(*) FILTER (WHERE price_id IS NOT NULL), 0)
+              FROM main.subscriptions WHERE status = 'active'
+            )
+          END AS mrr
+        FROM main.subscriptions
+      ),
+      new_m AS (
+        SELECT date_trunc('month', start_date_at) AS month, SUM(mrr) AS new_mrr FROM sub_mrr GROUP BY 1
+      ),
+      churn_m AS (
+        SELECT date_trunc('month', canceled_at) AS month, SUM(mrr) AS churn_mrr
+        FROM sub_mrr WHERE status = 'canceled' GROUP BY 1
+      ),
+      bridge AS (
+        SELECT COALESCE(n.month, c.month) AS month,
+          COALESCE(n.new_mrr, 0) AS new_mrr, -COALESCE(c.churn_mrr, 0) AS churn_mrr
+        FROM new_m n FULL OUTER JOIN churn_m c ON n.month = c.month
+      )
+      SELECT month,
+        SUM(new_mrr + churn_mrr) OVER (ORDER BY month ROWS UNBOUNDED PRECEDING) AS total_mrr
+      FROM bridge
+      ORDER BY month
+  weekly_bridge_melted:
+    notes: The same new-vs-churn MRR movement resolved to weekly buckets, showing the finer cadence of adds
+      and losses that the monthly bridge smooths over.
+    sql: |
+      WITH sub_mrr AS (
+        SELECT id, status, start_date_at, canceled_at,
+          CASE
+            WHEN price_id = 'price_professional_monthly' THEN 15.0
+            WHEN price_id = 'price_professional_annual' THEN 12.0
+            ELSE (
+              SELECT SUM(CASE WHEN price_id = 'price_professional_monthly' THEN 15.0
+                              WHEN price_id = 'price_professional_annual' THEN 12.0 ELSE 0 END)
+                   / NULLIF(COUNT(*) FILTER (WHERE price_id IS NOT NULL), 0)
+              FROM main.subscriptions WHERE status = 'active'
+            )
+          END AS mrr
+        FROM main.subscriptions
+      ),
+      new_w AS (
+        SELECT date_trunc('week', start_date_at) AS week, SUM(mrr) AS new_mrr FROM sub_mrr
+        WHERE {{ filter_date_range('start_date_at', date_range) }}
+        GROUP BY 1
+      ),
+      churn_w AS (
+        SELECT date_trunc('week', canceled_at) AS week, SUM(mrr) AS churn_mrr
+        FROM sub_mrr
+        WHERE status = 'canceled' AND {{ filter_date_range('canceled_at', date_range) }}
+        GROUP BY 1
+      ),
+      bridge AS (
+        SELECT COALESCE(n.week, c.week) AS week,
+          COALESCE(n.new_mrr, 0) AS new_mrr, -COALESCE(c.churn_mrr, 0) AS churn_mrr
+        FROM new_w n FULL OUTER JOIN churn_w c ON n.week = c.week
+      )
+      SELECT week, 'New MRR' AS series, new_mrr AS value FROM bridge
+      UNION ALL
+      SELECT week, 'Churn MRR (est.)' AS series, churn_mrr AS value FROM bridge
+      ORDER BY 1, 2
+  mrr_by_plan:
+    notes: "Point-in-time active MRR by plan for each month: a subscription counts in a month if it started on or
+      before month-end and had not yet canceled. Shows how the Monthly and Annual books each grew."
+    sql: |
+      WITH plans AS (
+        SELECT id, start_date_at, canceled_at, status,
+          CASE WHEN price_id = 'price_professional_monthly' THEN 'Professional Monthly'
+               WHEN price_id = 'price_professional_annual' THEN 'Professional Annual' END AS plan,
+          CASE WHEN price_id = 'price_professional_monthly' THEN 15.0
+               WHEN price_id = 'price_professional_annual' THEN 12.0 END AS mrr
+        FROM main.subscriptions
+        WHERE price_id IS NOT NULL
+      ),
+      months AS (
+        SELECT unnest(generate_series(
+          (SELECT date_trunc('month', MIN(date)) + INTERVAL 1 MONTH FROM main_serving.daily_metrics),
+          (SELECT date_trunc('month', MAX(date)) FROM main_serving.daily_metrics),
+          INTERVAL '1 month'))::date AS month
+      )
+      SELECT months.month, plans.plan, SUM(plans.mrr) AS active_mrr
+      FROM months
+      JOIN plans ON plans.start_date_at < (months.month + INTERVAL '1 month')
+        AND (plans.canceled_at IS NULL OR plans.canceled_at >= (months.month + INTERVAL '1 month'))
+      GROUP BY 1, 2
+      ORDER BY 1, 2
+  plan_mix:
+    sql: |
+      SELECT
+        CASE
+          WHEN price_id = 'price_professional_monthly'
+          THEN 'Professional Monthly'
+          WHEN price_id = 'price_professional_annual'
+          THEN 'Professional Annual'
+        END AS plan,
+        AGG(active_subs) AS active_subs,
+        AGG(plan_mrr) AS plan_mrr
+      FROM main.subscriptions
+      WHERE
+        status = 'active'
+      GROUP BY
+        1
+      ORDER BY
+        plan_mrr DESC
+  subs_count_melted:
+    notes: Subscription starts and cancellations counted by month across the full population (a count-based
+      cross-check on the dollar bridge).
+    sql: |
+      WITH new_n AS (
+        SELECT
+          DATE_TRUNC('MONTH', start_date_at) AS month,
+          AGG(active_subs) AS n
+        FROM main.subscriptions
+        WHERE
+          {{ filter_date_range('start_date_at', date_range) }}
+        GROUP BY
+          1
+      ), churn_n AS (
+        SELECT
+          DATE_TRUNC('MONTH', canceled_at) AS month,
+          AGG(active_subs) AS n
+        FROM main.subscriptions
+        WHERE
+          status = 'canceled' AND {{ filter_date_range('canceled_at', date_range) }}
+        GROUP BY
+          1
+      )
+      SELECT
+        month,
+        'New Subscriptions' AS series,
+        CAST(n AS DOUBLE) AS value
+      FROM new_n
+      UNION ALL
+      SELECT
+        month,
+        'Canceled Subscriptions' AS series,
+        -CAST(n AS DOUBLE) AS value
+      FROM churn_n
+      ORDER BY
+        1,
+        2
+  active_subs_trend:
+    sql: |
+      /* new_n and churn_n are already aggregated to month grain, so the FULL OUTER JOIN on month is 1:1. */
+      WITH new_n AS (
+        SELECT
+          DATE_TRUNC('MONTH', start_date_at) AS month,
+          AGG(active_subs) AS n_new
+        FROM main.subscriptions
+        GROUP BY
+          1
+      ), churn_n AS (
+        SELECT
+          DATE_TRUNC('MONTH', canceled_at) AS month,
+          AGG(active_subs) AS n_churn
+        FROM main.subscriptions
+        WHERE
+          status = 'canceled'
+        GROUP BY
+          1
+      ), merged AS (
+        SELECT
+          COALESCE(a.month, b.month) AS month,
+          COALESCE(a.n_new, 0) AS n_new,
+          COALESCE(b.n_churn, 0) AS n_churn
+        FROM new_n AS a
+        FULL OUTER JOIN churn_n AS b
+          ON a.month = b.month
+      )
+      SELECT
+        month,
+        SUM(n_new) OVER (ORDER BY month ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) - SUM(n_churn) OVER (ORDER BY month ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS active_subscribers
+      FROM merged
+      ORDER BY
+        month
+  mrr_table:
+    sql: |
+      -- new_m and churn_m are already aggregated to month grain, so the FULL OUTER JOIN on month is 1:1.
+      WITH sub_mrr AS (
+        SELECT id, status, start_date_at, canceled_at,
+          CASE
+            WHEN price_id = 'price_professional_monthly' THEN 15.0
+            WHEN price_id = 'price_professional_annual' THEN 12.0
+            ELSE (
+              SELECT SUM(CASE WHEN price_id = 'price_professional_monthly' THEN 15.0
+                              WHEN price_id = 'price_professional_annual' THEN 12.0 ELSE 0 END)
+                   / NULLIF(COUNT(*) FILTER (WHERE price_id IS NOT NULL), 0)
+              FROM main.subscriptions WHERE status = 'active'
+            )
+          END AS mrr
+        FROM main.subscriptions
+      ),
+      new_m AS (
+        SELECT date_trunc('month', start_date_at) AS month, SUM(mrr) AS new_mrr, COUNT(*) AS n_new FROM sub_mrr GROUP BY 1
+      ),
+      churn_m AS (
+        SELECT date_trunc('month', canceled_at) AS month, SUM(mrr) AS churn_mrr, COUNT(*) AS n_churn
+        FROM sub_mrr WHERE status = 'canceled' GROUP BY 1
+      ),
+      bridge AS (
+        SELECT COALESCE(n.month, c.month) AS month,
+          COALESCE(n.new_mrr, 0) AS new_mrr, -COALESCE(c.churn_mrr, 0) AS churn_mrr,
+          COALESCE(n.n_new, 0) AS n_new, COALESCE(c.n_churn, 0) AS n_churn
+        FROM new_m n FULL OUTER JOIN churn_m c ON n.month = c.month
+      )
+      SELECT month, n_new AS new_subs, n_churn AS canceled_subs,
+        new_mrr, churn_mrr, new_mrr + churn_mrr AS net_change,
+        SUM(new_mrr + churn_mrr) OVER (ORDER BY month ROWS UNBOUNDED PRECEDING) AS total_mrr
+      FROM bridge
+      ORDER BY month
+
+charts:
+  k_current_mrr:
+    label: Current MRR
+    query: kpis
+    type: kpi
+    value: current_mrr
+    style:
+      value:
+        format: currency_whole
+  k_arr:
+    label: Annualized (ARR)
+    query: kpis
+    type: kpi
+    value: arr
+    style:
+      value:
+        format: currency_whole
+  k_mrr_delta:
+    label: MoM Net Change
+    query: kpis
+    type: kpi
+    value: mrr_delta
+    style:
+      value:
+        format: currency_whole
+  k_new_mrr:
+    label: New MRR (latest month)
+    query: kpis
+    type: kpi
+    value: new_mrr_latest
+    style:
+      value:
+        format: currency_whole
+  k_churn_mrr:
+    label: Churn MRR (est., latest)
+    query: kpis
+    type: kpi
+    value: churn_mrr_latest
+    style:
+      value:
+        format: currency_whole
+  k_active_subs:
+    label: Active Subscriptions
+    query: kpis
+    type: kpi
+    value: active_subscribers
+    style:
+      value:
+        format: integer
+
+  mrr_bridge:
+    title: "MRR Bridge: New vs. Churn (monthly)"
+    notes: Stacked bars decompose each month's MRR movement into new (above zero) and estimated churn (below
+      zero); the line traces the running total MRR. Expansion/contraction can't be separated from this data,
+      so the bridge shows new and churn only.
+    type: bar
+    query: mrr_bridge_melted
+    x: month
+    y: value
+    color: series
+    y_label: Monthly New / Churn MRR
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+    layers:
+    - type: line
+      query: mrr_trend
+      y: total_mrr
+      axis_y:
+        position: right
+        title: Total MRR
+
+  plan_donut:
+    title: Active MRR by Plan
+    query: plan_mix
+    type: donut
+    theta: plan_mrr
+    color: plan
+    total:
+      label: Total MRR
+    style:
+      total:
+        value:
+          format: "currency_whole"
+
+  weekly_bridge:
+    title: Weekly MRR Movement
+    notes: "New and churned MRR resolved to weekly buckets: the finer cadence the monthly bridge smooths over."
+    query: weekly_bridge_melted
+    type: area
+    x: week
+    y: value
+    color: series
+    y_label: Weekly New / Churn MRR ($)
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  mrr_by_plan_area:
+    title: Active MRR by Plan Over Time
+    notes: How the Monthly and Annual subscription books each accumulated to today's normalized MRR.
+    query: mrr_by_plan
+    type: area
+    x: month
+    y: active_mrr
+    color: plan
+    style:
+      stack: "zero"
+      axis_y:
+        labels:
+          format: currency_whole
+
+  subs_count_bar:
+    title: Subscription Starts vs. Cancellations
+    query: subs_count_melted
+    type: bar
+    x: month
+    y: value
+    color: series
+
+  active_subs_area:
+    title: Active Subscribers (running total)
+    query: active_subs_trend
+    type: area
+    x: month
+    y: active_subscribers
+
+  mrr_detail_table:
+    title: Monthly MRR Detail
+    query: mrr_table
+    type: table
+    style:
+      columns:
+        month:
+          format: "%b %Y"
+        new_subs:
+          label: New Subs
+          align: right
+        canceled_subs:
+          label: Canceled
+          align: right
+        new_mrr:
+          format: currency_whole
+          align: right
+        churn_mrr:
+          label: Churn MRR (est.)
+          format: currency_whole
+          align: right
+        net_change:
+          label: Net Change
+          format: currency_whole
+          align: right
+        total_mrr:
+          format: currency_whole
+          align: right
+
+theme: vivid
+
+rows:
+- height: 104
+  cols: [k_current_mrr, k_arr, k_mrr_delta, k_new_mrr, k_churn_mrr, k_active_subs]
+- title: The MRR picture
+  text: >
+    Dundersign sells two subscription plans: **Professional Monthly** and
+    **Professional Annual** (billed annually, at a lower effective monthly rate).
+    Because annual customers are billed a full year up front, raw Stripe billings
+    overstate the run-rate, so every figure on this board is normalized to a
+    monthly-recurring basis. The book is built almost entirely from new logos: in
+    the bridge below, new MRR (above the line) dwarfs churned MRR (below it) in
+    every single month. One honest limitation: this Stripe sample holds a single
+    invoice per subscription and no price-change history, so expansion and
+    contraction from existing customers cannot be isolated; the bridge shows new
+    and churn only, and churned subscriptions (which carry no plan detail) are
+    valued at the blended average MRR per active subscriber.
+- height: 340
+  cols:
+  - width: "60%"
+    rows: [mrr_bridge]
+  - rows: [plan_donut]
+- weekly_bridge
+- cols: [mrr_by_plan_area, subs_count_bar, active_subs_area]
+- cols: [mrr_detail_table]

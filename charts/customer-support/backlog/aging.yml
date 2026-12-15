@@ -1,0 +1,197 @@
+title: Support Backlog Aging
+notes: >
+  How old is the unsolved ticket queue, and which statuses hold the oldest tickets?
+
+variables:
+  date_range:
+    input: daterange
+
+  priority:
+    input: multiselect
+    options:
+      static: [low, normal, high, urgent]
+
+queries:
+  open_backlog:
+    notes: Every unsolved ticket (open, pending, hold) with its age measured to the latest ticket update, so
+      the figures hold still on a static dataset.
+    sql: |
+      SELECT
+        id AS ticket_id,
+        subject,
+        priority,
+        status,
+        created_at,
+        date_diff('day', CAST(created_at AS DATE), (SELECT CAST(MAX(updated_at) AS DATE) FROM main.tickets)) AS age_days,
+        CASE
+          WHEN date_diff('day', CAST(created_at AS DATE), (SELECT CAST(MAX(updated_at) AS DATE) FROM main.tickets)) <= 1 THEN '00-01 d'
+          WHEN date_diff('day', CAST(created_at AS DATE), (SELECT CAST(MAX(updated_at) AS DATE) FROM main.tickets)) <= 3 THEN '02-03 d'
+          WHEN date_diff('day', CAST(created_at AS DATE), (SELECT CAST(MAX(updated_at) AS DATE) FROM main.tickets)) <= 7 THEN '04-07 d'
+          WHEN date_diff('day', CAST(created_at AS DATE), (SELECT CAST(MAX(updated_at) AS DATE) FROM main.tickets)) <= 14 THEN '08-14 d'
+          WHEN date_diff('day', CAST(created_at AS DATE), (SELECT CAST(MAX(updated_at) AS DATE) FROM main.tickets)) <= 30 THEN '15-30 d'
+          ELSE '31+ d'
+        END AS age_bucket
+      FROM main.tickets
+      WHERE status NOT IN ('solved', 'closed')
+        AND {{ filter_date_range('created_at', date_range) }}
+        AND {{ filter('priority', priority) }}
+
+  backlog_kpis:
+    sql: |
+      SELECT
+        COUNT(*) AS open_tickets,
+        COUNT(CASE WHEN priority = 'urgent' THEN 1 END) AS urgent_open,
+        ROUND(AVG(age_days), 0) AS avg_age_days,
+        MAX(age_days) AS oldest_age_days
+      FROM {{ queries.open_backlog }}
+
+  age_status_grid:
+    sql: |
+      SELECT age_bucket, status, COUNT(*) AS ticket_count
+      FROM {{ queries.open_backlog }}
+      GROUP BY 1, 2
+      -- age_bucket labels are zero-padded ("00-01 d") so the heatmap's default
+      -- alphabetical nominal-axis sort (dct heatmap x/y have no sort hook) lands
+      -- in chronological order without an explicit sort config.
+      ORDER BY age_bucket, status
+
+  age_bucket_totals:
+    sql: |
+      SELECT age_bucket, COUNT(*) AS ticket_count
+      FROM {{ queries.open_backlog }}
+      GROUP BY 1
+      ORDER BY age_bucket
+
+  status_breakdown:
+    sql: |
+      SELECT
+        status,
+        COUNT(*) AS ticket_count,
+        1.0 * COUNT(*) / SUM(COUNT(*)) OVER () AS share_of_backlog,
+        ROUND(AVG(age_days), 0) AS avg_age_days
+      FROM {{ queries.open_backlog }}
+      GROUP BY status
+      ORDER BY avg_age_days DESC
+
+  stalest_status:
+    sql: |-
+      SELECT status, avg_age_days FROM {{ queries.status_breakdown }} ORDER BY avg_age_days DESC LIMIT 1
+
+
+  oldest_tickets:
+    sql: |
+      SELECT
+        ticket_id,
+        subject,
+        priority,
+        status,
+        date(created_at) AS created_date,
+        age_days
+      FROM {{ queries.open_backlog }}
+      ORDER BY age_days DESC
+      LIMIT 10
+
+charts:
+  open_tickets_kpi:
+    label: Open tickets
+    query: backlog_kpis
+    type: kpi
+    value: open_tickets
+
+  urgent_open_kpi:
+    label: Urgent open
+    query: backlog_kpis
+    type: kpi
+    value: urgent_open
+
+  avg_age_kpi:
+    label: Avg queue age (days)
+    query: backlog_kpis
+    type: kpi
+    value: avg_age_days
+    style:
+      value:
+        format: integer
+
+  oldest_age_kpi:
+    label: Oldest ticket (days)
+    query: backlog_kpis
+    type: kpi
+    value: oldest_age_days
+    style:
+      value:
+        format: integer
+
+  age_status_heatmap:
+    title: Unsolved backlog by age and status
+    subtitle: Ticket count per age band, split by status
+    query: age_status_grid
+    type: heatmap
+    x: age_bucket
+    y: status
+    color: ticket_count
+
+  age_bucket_bar:
+    title: Unsolved backlog by age band
+    query: age_bucket_totals
+    type: bar
+    x: age_bucket
+    y: ticket_count
+
+  status_breakdown_table:
+    title: Backlog share by status
+    query: status_breakdown
+    type: table
+    style:
+      columns:
+        ticket_count:
+          label: Tickets
+          align: right
+        share_of_backlog:
+          format: percent
+          align: right
+        avg_age_days:
+          label: Avg age (days)
+          format: integer
+          align: right
+
+  oldest_tickets_table:
+    title: Oldest unsolved tickets
+    query: oldest_tickets
+    type: table
+    link: /customer-support/tickets/detail?id={{ ticket_id }}
+    style:
+      columns:
+        age_days:
+          label: Age (days)
+          align: right
+
+rows:
+- height: 300
+  cols:
+  - age_status_heatmap
+
+- cols:
+  - width: "48%"
+    text: |
+      Almost every ticket gets solved, so the unsolved queue is short:
+      **{{ queries.backlog_kpis.one.open_tickets }}** tickets, averaging
+      **{{ queries.backlog_kpis.one.avg_age_days | format('.0f') }} days** old as of the latest
+      ticket update, with the oldest at **{{ queries.backlog_kpis.one.oldest_age_days | format('.0f') }} days**.
+      Age is measured to that update, not to today, so the figures hold still.
+      Tickets on **{{ queries.stalest_status.one.status }}** are the stalest, averaging
+      **{{ queries.stalest_status.one.avg_age_days | format('.0f') }} days**: the table below
+      gives every status.
+  - width: "52%"
+    rows:
+    - cols: [open_tickets_kpi, urgent_open_kpi]
+    - cols: [avg_age_kpi, oldest_age_kpi]
+
+- height: 260
+  cols:
+  - width: "58%"
+    rows: [age_bucket_bar]
+  - rows: [status_breakdown_table]
+
+- cols:
+  - oldest_tickets_table

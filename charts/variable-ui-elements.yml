@@ -1,0 +1,117 @@
+title: Variable UI Elements Reference
+notes: >
+  A reference board with one control of every variable input type. Priority,
+  ticket type, search, minimum age, start date, and date range all filter
+  the ticket list below; `show_details` toggles it and `view_type` relabels
+  it. `triage_notes` has no natural column to filter on and is left as a
+  display-only control.
+
+variables:
+  priority:
+    options:
+      static: [low, normal, high, urgent]
+    default: high
+
+  ticket_types:
+    label: Ticket type
+    options:
+      static: [task, problem, question, incident]
+    default: [problem, incident]
+
+  search:
+    placeholder: "Search subject..."
+
+  triage_notes:
+    input: textarea
+    placeholder: "Freeform notes for this triage pass..."
+
+  min_age_days:
+    label: Minimum age (days)
+    input: number
+    min: 0
+    max: 365
+    step: 1
+    default: 0
+
+  top_n:
+    label: Rows to show
+    min: 5
+    max: 50
+    step: 5
+    default: 15
+
+  start_date:
+    input: datepicker
+    default: "2026-01-01"
+
+  date_range:
+    input: daterange
+    default: ["2026-01-01", "2026-08-01"]
+
+  show_details:
+    label: Show ticket list
+    default: true
+
+  view_type:
+    label: View
+    input: radio
+    options:
+      static: [Summary, Detailed, Compact]
+    default: Summary
+
+queries:
+  ticket_kpis:
+    sql: |
+      SELECT
+        AGG(ticket_count) AS ticket_count
+      FROM main.tickets
+      WHERE
+        {{ filter('priority', priority) }}
+        AND {{ filter('ticket_type', ticket_types) }}
+        AND {{ filter('subject', search, 'ILIKE') }}
+        AND {{ filter('updated_at', start_date, '>=') }}
+        AND {{ filter_date_range('created_at', date_range) }}
+        AND DATE_DIFF('DAY', created_at, CURRENT_TIMESTAMP) >= {{ min_age_days }}
+
+  ticket_list:
+    sql: |
+      SELECT
+        id,
+        subject,
+        priority,
+        ticket_type,
+        status,
+        created_at
+      FROM main.tickets
+      WHERE {{ filter('priority', priority) }}
+        AND {{ filter('ticket_type', ticket_types) }}
+        AND {{ filter('subject', search, 'ILIKE') }}
+        AND {{ filter('updated_at', start_date, '>=') }}
+        AND {{ filter_date_range('created_at', date_range) }}
+        AND date_diff('day', created_at, current_timestamp) >= {{ min_age_days }}
+      ORDER BY created_at DESC
+      LIMIT {{ top_n }}
+
+charts:
+  ticket_count_kpi:
+    label: Matching Tickets
+    query: ticket_kpis
+    type: kpi
+    value: ticket_count
+
+  ticket_list_table:
+    title: "{{ view_type }} View: Ticket List"
+    query: ticket_list
+    type: table
+    style:
+      columns:
+        ticket_type:
+          label: Type
+        created_at:
+          label: Created
+
+rows:
+- cols: [ticket_count_kpi]
+- visible: show_details
+  rows:
+  - ticket_list_table

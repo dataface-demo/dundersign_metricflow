@@ -1,0 +1,277 @@
+title: Ticket Detail
+notes: "A single support ticket: its state, the customer's satisfaction, and the tickets around it."
+
+# Claims the ticket table's generated detail route, so auto-linked drills land
+# here instead of the generic browser. The redirect passes the query string
+# through untouched, which works because `id` below is the same key the
+# generated route uses.
+aliases:
+- /data/db/main/tickets/detail/
+
+# Single-ticket view. `id` is a ticket id (e.g. `ticket_42`), passed in by links
+# (`?id=`) from the backlog, workload, CSAT, and resolution-time tables. When
+# absent, resolves to the oldest still-open ticket so the board renders standalone.
+variables:
+  id:
+    visible: false
+    default: ""
+
+queries:
+  header:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ id }}', '') IS NOT NULL THEN '{{ id }}'
+          ELSE (SELECT id FROM main.tickets
+                WHERE status NOT IN ('solved', 'closed')
+                  AND requester_id IN (SELECT requester_id FROM main.tickets
+                                       GROUP BY 1 HAVING COUNT(*) > 1)
+                ORDER BY created_at LIMIT 1)
+        END AS tid
+      ),
+      tk AS (
+        SELECT t.* FROM main.tickets t, resolved WHERE t.id = resolved.tid
+      )
+      SELECT
+        tk.id                                                      AS ticket_id,
+        tk.subject                                                 AS subject,
+        tk.priority                                                AS priority,
+        tk.status                                                  AS status,
+        tk.ticket_type                                             AS ticket_type,
+        tk.via_channel                                             AS via_channel,
+        date_diff('day', CAST(tk.created_at AS DATE), (SELECT CAST(MAX(updated_at) AS DATE) FROM main.tickets)) AS age_days,
+        COALESCE(r.score, '—')                                     AS satisfaction
+      FROM tk
+      LEFT JOIN main.satisfaction_ratings r ON r.ticket_id = tk.id
+      LIMIT 1
+
+  ticket_subject_detail:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ id }}', '') IS NOT NULL THEN '{{ id }}'
+          ELSE (SELECT id FROM main.tickets
+                WHERE status NOT IN ('solved', 'closed')
+                  AND requester_id IN (SELECT requester_id FROM main.tickets
+                                       GROUP BY 1 HAVING COUNT(*) > 1)
+                ORDER BY created_at LIMIT 1)
+        END AS tid
+      )
+      SELECT t.subject AS subject, t.description AS description
+      FROM main.tickets t, resolved
+      WHERE t.id = resolved.tid
+      LIMIT 1
+
+  status_history:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ id }}', '') IS NOT NULL THEN '{{ id }}'
+          ELSE (SELECT id FROM main.tickets
+                WHERE status NOT IN ('solved', 'closed')
+                  AND requester_id IN (SELECT requester_id FROM main.tickets
+                                       GROUP BY 1 HAVING COUNT(*) > 1)
+                ORDER BY created_at LIMIT 1)
+        END AS tid
+      )
+      SELECT
+        e.value                                    AS status,
+        e.valid_starting_at                        AS started,
+        e.valid_ending_at                          AS ended
+      FROM main.ticket_events e, resolved
+      WHERE e.ticket_id = resolved.tid
+        AND e.field_name = 'status'
+      ORDER BY e.valid_starting_at
+
+  requester_tickets:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ id }}', '') IS NOT NULL THEN '{{ id }}'
+          ELSE (SELECT id FROM main.tickets
+                WHERE status NOT IN ('solved', 'closed')
+                  AND requester_id IN (SELECT requester_id FROM main.tickets
+                                       GROUP BY 1 HAVING COUNT(*) > 1)
+                ORDER BY created_at LIMIT 1)
+        END AS tid
+      ),
+      subject_ticket AS (
+        SELECT t.requester_id FROM main.tickets t, resolved WHERE t.id = resolved.tid
+      )
+      SELECT
+        o.id                                       AS other_id,
+        o.subject                                  AS subject,
+        o.priority                                 AS priority,
+        o.status                                   AS status,
+        o.created_at                               AS created
+      FROM main.tickets o, subject_ticket s, resolved
+      WHERE o.requester_id = s.requester_id
+        AND o.id <> resolved.tid
+      ORDER BY o.created_at DESC
+      LIMIT 10
+
+  requester_ticket_count:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ id }}', '') IS NOT NULL THEN '{{ id }}'
+          ELSE (SELECT id FROM main.tickets
+                WHERE status NOT IN ('solved', 'closed')
+                  AND requester_id IN (SELECT requester_id FROM main.tickets
+                                       GROUP BY 1 HAVING COUNT(*) > 1)
+                ORDER BY created_at LIMIT 1)
+        END AS tid
+      ),
+      subject_ticket AS (
+        SELECT t.requester_id FROM main.tickets t, resolved WHERE t.id = resolved.tid
+      )
+      SELECT COUNT(*) AS other_ticket_count
+      FROM main.tickets o, subject_ticket s, resolved
+      WHERE o.requester_id = s.requester_id
+        AND o.id <> resolved.tid
+
+  same_type:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ id }}', '') IS NOT NULL THEN '{{ id }}'
+          ELSE (SELECT id FROM main.tickets
+                WHERE status NOT IN ('solved', 'closed')
+                  AND requester_id IN (SELECT requester_id FROM main.tickets
+                                       GROUP BY 1 HAVING COUNT(*) > 1)
+                ORDER BY created_at LIMIT 1)
+        END AS tid
+      ),
+      subject_ticket AS (
+        SELECT t.ticket_type FROM main.tickets t, resolved WHERE t.id = resolved.tid
+      )
+      SELECT
+        o.id                                       AS other_id,
+        o.subject                                  AS subject,
+        o.priority                                 AS priority,
+        o.status                                   AS status,
+        o.via_channel                              AS via_channel,
+        o.created_at                               AS created
+      FROM main.tickets o, subject_ticket s, resolved
+      WHERE o.ticket_type = s.ticket_type
+        AND o.id <> resolved.tid
+      ORDER BY o.created_at DESC
+      LIMIT 12
+
+charts:
+  ticket_id_kpi:
+    label: Ticket
+    query: header
+    type: kpi
+    value: ticket_id
+
+  priority_kpi:
+    label: Priority
+    query: header
+    type: kpi
+    value: priority
+
+  status_kpi:
+    label: Status
+    query: header
+    type: kpi
+    value: status
+
+  type_kpi:
+    label: Type
+    query: header
+    type: kpi
+    value: ticket_type
+
+  channel_kpi:
+    label: Channel
+    query: header
+    type: kpi
+    value: via_channel
+
+  age_kpi:
+    label: Age (days)
+    query: header
+    type: kpi
+    value: age_days
+    style:
+      value:
+        format: integer
+
+  satisfaction_kpi:
+    label: Satisfaction
+    query: header
+    type: kpi
+    value: satisfaction
+
+  other_ticket_count_kpi:
+    label: Other Tickets
+    query: requester_ticket_count
+    type: kpi
+    value: other_ticket_count
+    style:
+      value:
+        format: integer
+
+  subject_detail:
+    title: Subject & Description
+    query: ticket_subject_detail
+    type: table
+  status_history_table:
+    title: Status history
+    query: status_history
+    type: table
+    style:
+      columns:
+        started:
+          format: "%b %-d, %H:%M"
+        ended:
+          format: "%b %-d, %H:%M"
+  requester_tickets:
+    title: Other Tickets from this Customer
+    query: requester_tickets
+    type: table
+    link: /customer-support/tickets/detail?id={{ other_id }}
+    style:
+      columns:
+        created:
+          label: Opened
+
+        other_id:
+          visible: false
+  same_type:
+    title: Recent Tickets of the Same Type
+    query: same_type
+    type: table
+    link: /customer-support/tickets/detail?id={{ other_id }}
+    style:
+      columns:
+        via_channel:
+          label: Channel
+        created:
+          label: Opened
+        other_id:
+          visible: false
+
+rows:
+- text: |
+    [Backlog](/customer-support/backlog/aging)  ·  [Workload](/customer-support/backlog/workload)  ·  **Ticket Detail**
+
+- height: 110
+  cols:
+  - ticket_id_kpi
+  - priority_kpi
+  - status_kpi
+  - type_kpi
+  - channel_kpi
+  - age_kpi
+  - satisfaction_kpi
+  - other_ticket_count_kpi
+
+- cols: [subject_detail]
+
+- cols: [status_history_table]
+
+- cols: [requester_tickets]
+
+- cols: [same_type]

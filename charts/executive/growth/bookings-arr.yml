@@ -1,0 +1,276 @@
+title: Bookings & Recurring Revenue
+notes: >
+  Won revenue, run-rate ARR, and win-rate trend: the commercial-outcome view.
+  Note: "Pipeline Created" below is the cumulative value of every opportunity
+  opened (won, lost, and still-open), not a current open-pipeline balance.
+
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  kpis:
+    sql: |
+      WITH base AS (
+        SELECT
+          (SELECT SUM(won_amount) FROM main_serving.daily_metrics) AS total_won,
+          (SELECT SUM(pipeline_amount) FROM main_serving.daily_metrics) AS pipeline_created,
+          (SELECT SUM(CASE WHEN s.price_id = 'price_professional_monthly' THEN i.total * 12.0
+                            ELSE i.total END)
+             FROM main.subscriptions s JOIN main.invoices i ON i.subscription_id = s.id
+             WHERE s.status = 'active') AS current_arr,
+          (SELECT COUNT(*) FROM main.subscriptions WHERE status = 'active') AS active_subscriptions,
+          (SELECT ROUND(1.0 * COUNT(*) FILTER (WHERE is_won) / NULLIF(COUNT(*), 0), 4)
+             FROM main.opportunities) AS win_rate
+      )
+      SELECT *, ROUND(current_arr / NULLIF(active_subscriptions, 0)) AS arr_per_subscription
+      FROM base
+
+  cumulative_won:
+    # date_range filters the DISPLAYED months in the final SELECT, not the
+    # monthly CTE: the running total must sum over full history so the
+    # cumulative line stays truthful when a window is selected (a filter inside
+    # the CTE would reset the baseline to zero at the window start).
+    sql: |
+      WITH monthly AS (
+        SELECT
+          DATE_TRUNC('MONTH', date) AS month,
+          AGG(won) AS won
+        FROM main_serving.daily_metrics
+        GROUP BY
+          1
+      ), cumulative AS (
+        SELECT
+          month,
+          SUM(won) OVER (ORDER BY month) AS cumulative_won
+        FROM monthly
+      )
+      SELECT
+        month,
+        cumulative_won
+      FROM cumulative
+      WHERE
+        {{ filter_date_range('month', date_range) }}
+      ORDER BY
+        month
+
+  win_rate_monthly:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', created_at) AS month,
+        AGG(win_rate) AS win_rate
+      FROM main.opportunities
+      WHERE
+        {{ filter_date_range('created_at', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  arr_by_plan:
+    sql: |
+      SELECT
+        CASE s.price_id WHEN 'price_professional_monthly' THEN 'Monthly' ELSE 'Annual' END AS plan,
+        SUM(CASE WHEN s.price_id = 'price_professional_monthly' THEN i.total * 12.0
+                 ELSE i.total END) AS arr_contribution
+      FROM main.subscriptions s
+      JOIN main.invoices i ON i.subscription_id = s.id
+      WHERE s.status = 'active'
+      GROUP BY 1
+
+  net_new_subs:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        AGG(net_new_subs) AS net_new_subs
+      FROM main_serving.daily_metrics
+      WHERE
+        {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  monthly_table:
+    sql: |
+      WITH dm AS (
+        SELECT
+          DATE_TRUNC('MONTH', date) AS month,
+          AGG(won) AS won,
+          AGG(pipeline_created) AS pipeline_created,
+          AGG(net_new_subs) AS net_new_subs
+        FROM main_serving.daily_metrics
+        WHERE
+          {{ filter_date_range('date', date_range) }}
+        GROUP BY
+          1
+      ), wr AS (
+        SELECT
+          DATE_TRUNC('MONTH', created_at) AS month,
+          AGG(won_cnt) AS won_cnt,
+          AGG(total_cnt) AS total_cnt
+        FROM main.opportunities
+        WHERE
+          {{ filter_date_range('created_at', date_range) }}
+        GROUP BY
+          1
+      )
+      SELECT
+        dm.month AS month,
+        ROUND(dm.won) AS won_revenue,
+        ROUND(dm.pipeline_created) AS pipeline_created,
+        ROUND(1.0 * wr.won_cnt / NULLIF(wr.total_cnt, 0), 4) AS win_rate,
+        dm.net_new_subs
+      FROM dm
+      LEFT JOIN wr
+        USING (month)
+      ORDER BY
+        dm.month
+
+charts:
+  k_won:
+    label: Total Won Revenue
+    query: kpis
+    type: kpi
+    value: total_won
+    style:
+      value:
+        format: currency_whole
+  k_arr:
+    label: Current ARR
+    query: kpis
+    type: kpi
+    value: current_arr
+    style:
+      value:
+        format: currency_whole
+  k_pipeline:
+    label: Pipeline Created
+    query: kpis
+    type: kpi
+    value: pipeline_created
+    style:
+      value:
+        format: currency_whole
+  k_subs:
+    label: Active Subscriptions
+    query: kpis
+    type: kpi
+    value: active_subscriptions
+  k_win_rate:
+    label: Win Rate
+    query: kpis
+    type: kpi
+    value: win_rate
+    style:
+      value:
+        format: percent_whole
+  k_arr_per_sub:
+    label: Avg ARR per Subscription
+    query: kpis
+    type: kpi
+    value: arr_per_subscription
+    style:
+      value:
+        format: currency_whole
+
+  cumulative_won_area:
+    title: Cumulative Won Revenue
+    query: cumulative_won
+    type: area
+    x: month
+    y: cumulative_won
+    y_label: Revenue
+    style:
+      axis_y:
+        title:
+          visible: false
+        labels:
+          format: currency_whole
+
+  win_rate_line:
+    title: Opportunity Win Rate by Month
+    query: win_rate_monthly
+    type: line
+    x: month
+    y: win_rate
+    style:
+      axis_y:
+        labels:
+          format: percent_whole
+
+  arr_plan_pie:
+    title: Current ARR by Plan
+    query: arr_by_plan
+    type: pie
+    theta: arr_contribution
+    color: plan
+    style:
+      marks:
+        slice:
+          labels:
+            template: "{{ '{:.0%}'.format(percent) }} {{ color }}\n${{ '{:,.0f}'.format(value) }}"
+
+  net_new_subs_bar:
+    title: Net New Subscriptions by Month
+    query: net_new_subs
+    type: bar
+    x: month
+    y: net_new_subs
+
+  monthly_detail_table:
+    title: Monthly Revenue Detail
+    query: monthly_table
+    type: table
+    style:
+      columns:
+        month:
+          format: "%b %Y"
+        won_revenue:
+          label: Won Revenue
+          format: currency_whole
+          align: right
+        pipeline_created:
+          label: Pipeline
+          format: currency_whole
+          align: right
+        win_rate:
+          label: Win Rate
+          format: percent_whole
+          align: right
+          scale:
+            background:
+              palette: dbt-div-crimson-green
+              hinge: auto
+        net_new_subs:
+          label: Net New
+          align: right
+
+rows:
+- text: |
+    **Go deeper:** [Rep Leaderboard](/revenue-ops/reps/rep-leaderboard)  ·  [Churn Watch](/revenue-ops/subscriptions/watch)  ·  [MRR Movement](/revenue-ops/subscriptions/mrr-movement)
+
+  # Hero-first: the cumulative-revenue curve leads full-width, no numbers above it.
+- height: 280
+  cols: [cumulative_won_area]
+  # Below the fold: a 3-across supporting band (line, pie, bar, no two the
+  # same family), then prose framing beside the KPI cluster.
+- cols: [win_rate_line, arr_plan_pie, net_new_subs_bar]
+  # Framing prose beside the KPI cluster, height-matched so neither column
+  # leaves dead space; the detail table moved to its own full-width row.
+- cols:
+  - width: "42%"
+    text: |
+      Won revenue has climbed steadily from zero across the period (the cumulative curve
+      above traces the full ramp), closing at a solid win rate as the sales motion matured
+      (recent months read lower only because their deals are still open). The active
+      subscription book and its current ARR are captured in the KPI tiles alongside; by
+      revenue the monthly plan outweighs the annual plan, and monthly subscribers also
+      outnumber annual subscribers by count. The monthly plan carries a higher price
+      per seat than the annual plan, so it dominates both count and revenue.
+  - width: "58%"
+    rows:
+    - cols: [k_won, k_arr, k_pipeline]
+    - cols: [k_subs, k_win_rate, k_arr_per_sub]
+- cols:
+  - monthly_detail_table

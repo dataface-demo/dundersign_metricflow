@@ -1,0 +1,189 @@
+title: Resolution Time
+notes: How long it takes agents to solve a ticket, and how that has moved month to month.
+
+variables:
+  date_range:
+    input: daterange
+
+  # Clicking a priority cell in the table below filters the board to that priority.
+  priority:
+    input: multiselect
+    options:
+      static: [low, normal, high, urgent]
+
+queries:
+  solved:
+    notes: One row per currently solved ticket, stamped with its final solve; an earlier solve that was
+      reopened does not count.
+    sql: |
+      SELECT e.ticket_id, MAX(e.valid_starting_at) AS solved_at
+      FROM main.ticket_events e
+      JOIN main.tickets t ON t.id = e.ticket_id
+      WHERE e.field_name = 'status'
+        AND e.value = 'solved'
+        AND t.status = 'solved'
+      GROUP BY 1
+
+  resolved:
+    notes: Solved tickets an agent was assigned to, with hours from creation to the final solve. Unassigned
+      tickets were closed by automation and are left out.
+    sql: |
+      SELECT
+        t.id AS ticket_id,
+        t.subject,
+        t.priority,
+        t.created_at,
+        date_diff('hour', t.created_at, solved.solved_at) AS resolution_hours
+      FROM main.tickets t
+      JOIN {{ queries.solved }} ON solved.ticket_id = t.id
+      WHERE NULLIF(t.assignee_id, '') IS NOT NULL
+        AND {{ filter_date_range('t.created_at', date_range) }}
+        AND {{ filter('t.priority', priority) }}
+
+  resolution_kpis:
+    sql: |
+      SELECT
+        COUNT(*) AS resolved_tickets,
+        AVG(resolution_hours) AS avg_resolution_hours,
+        MEDIAN(resolution_hours) AS median_resolution_hours,
+        MAX(resolution_hours) AS max_resolution_hours,
+        COUNT(CASE WHEN resolution_hours <= 24 THEN 1 END) * 1.0 / COUNT(*) AS pct_within_24h
+      FROM {{ queries.resolved }}
+
+  resolution_distribution:
+    sql: |-
+      SELECT ticket_id, resolution_hours FROM {{ queries.resolved }}
+
+
+  monthly_resolution_trend:
+    notes: By month opened; the first and last months are partial, so they are trimmed.
+    sql: |
+      WITH monthly AS (
+        SELECT
+          CAST(date_trunc('month', created_at) AS DATE) AS month,
+          COUNT(*) AS resolved_tickets,
+          AVG(resolution_hours) AS average,
+          MEDIAN(resolution_hours) AS median
+        FROM {{ queries.resolved }}
+        GROUP BY 1
+      )
+      SELECT month, resolved_tickets, average, median
+      FROM monthly
+      WHERE month > (SELECT MIN(month) FROM monthly)
+        AND month < (SELECT MAX(month) FROM monthly)
+      ORDER BY month
+
+  resolution_detail:
+    sql: |
+      SELECT
+        ticket_id,
+        subject,
+        priority,
+        date(created_at) AS created_date,
+        resolution_hours AS hours_to_resolve
+      FROM {{ queries.resolved }}
+      ORDER BY resolution_hours DESC
+      LIMIT 12
+
+charts:
+  k_resolved:
+    label: Solved tickets
+    query: resolution_kpis
+    type: kpi
+    value: resolved_tickets
+
+  k_avg_hours:
+    label: Avg resolution time (hours)
+    query: resolution_kpis
+    type: kpi
+    value: avg_resolution_hours
+    style:
+      value:
+        format: integer
+
+  k_median_hours:
+    label: Median resolution time (hours)
+    query: resolution_kpis
+    type: kpi
+    value: median_resolution_hours
+    style:
+      value:
+        format: number_full
+
+  k_pct_within_24h:
+    label: Solved within 24h
+    query: resolution_kpis
+    type: kpi
+    value: pct_within_24h
+    style:
+      value:
+        format: percent_whole
+
+  resolution_distribution:
+    title: Resolution time distribution
+    notes: Hours from creation to final solve on each solved ticket.
+    query: resolution_distribution
+    type: histogram
+    x: resolution_hours
+
+  monthly_avg_hours:
+    title: Resolution time by month opened (hours)
+    query: monthly_resolution_trend
+    type: line
+    x: month
+    y: [average, median]
+    y_label: Hours
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  monthly_resolved_count:
+    title: Solved tickets by month opened
+    query: monthly_resolution_trend
+    type: bar
+    x: month
+    y: resolved_tickets
+
+  resolution_detail_table:
+    title: Slowest resolutions
+    query: resolution_detail
+    type: table
+    link: /customer-support/tickets/detail?id={{ ticket_id }}
+    style:
+      columns:
+        hours_to_resolve:
+          label: Resolution time (hours)
+          align: right
+
+rows:
+  # Hero: the resolution-time distribution full-width, the preview crop.
+- height: 300
+  cols:
+  - resolution_distribution
+
+  # Framing + methodology prose beside the KPI cluster, height-matched so
+  # neither column strands whitespace.
+- cols:
+  - width: "48%"
+    text: |
+      Resolution time has a long tail. Half of solved tickets close within
+      **{{ queries.resolution_kpis.one.median_resolution_hours | format('.0f') }} hours**, but the mean
+      is **{{ queries.resolution_kpis.one.avg_resolution_hours | format('.0f') }} hours** and the slowest took
+      **{{ queries.resolution_kpis.one.max_resolution_hours | format(',.0f') }} hours**, because tickets bounce between
+      open and pending while they wait on the customer, and tickets reopened after a solve are only done at their last solve. The
+      distribution above shows the real spread. Resolution time is the span from a ticket's creation to
+      its final solve. Only tickets an agent was assigned to are counted: the earliest tickets
+      had no agent and were closed by automation weeks later, which would pull every figure up.
+  - width: "52%"
+    rows:
+    - cols: [k_resolved, k_avg_hours]
+    - cols: [k_median_hours, k_pct_within_24h]
+
+- height: 240
+  cols:
+  - monthly_avg_hours
+  - monthly_resolved_count
+
+- cols:
+  - resolution_detail_table

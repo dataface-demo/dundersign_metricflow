@@ -1,0 +1,174 @@
+title: Revenue Calendar
+notes: >
+  Daily won revenue laid out as a calendar: day-of-week rows against
+  month columns, to surface weekday rhythm and seasonal bands the monthly
+  rollups smooth away.
+
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  calendar:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        ISODOW(date) || ' ' || LEFT(DAYNAME(date), 3) AS weekday,
+        AGG(avg_won) AS avg_won
+      FROM main_serving.daily_metrics
+      WHERE
+        {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1,
+        2
+      ORDER BY
+        1,
+        2
+
+  monthly:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        AGG(total_won) AS total_won
+      FROM main_serving.daily_metrics
+      WHERE
+        {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  weekday_avg:
+    sql: |
+      SELECT
+        ISODOW(date) || ' ' || LEFT(DAYNAME(date), 3) AS weekday,
+        AGG(avg_won) AS avg_won
+      FROM main_serving.daily_metrics
+      WHERE
+        {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  kpis:
+    sql: |
+      SELECT
+        AGG(best_day_amount) AS best_day_amount,
+        AGG(total_won) AS total_won,
+        AGG(weekday_avg) AS weekday_avg,
+        AGG(weekend_avg) AS weekend_avg
+      FROM main_serving.daily_metrics
+      WHERE
+        {{ filter_date_range('date', date_range) }}
+
+charts:
+  kpi_best_day:
+    label: Best Single Day
+    query: kpis
+    type: kpi
+    value: best_day_amount
+    style:
+      value:
+        format: currency_whole
+
+  kpi_total_won:
+    label: Total Won
+    query: kpis
+    type: kpi
+    value: total_won
+    style:
+      value:
+        format: currency_whole
+
+  kpi_weekday_avg:
+    label: Weekday Avg / Day
+    query: kpis
+    type: kpi
+    value: weekday_avg
+    style:
+      value:
+        format: currency_whole
+
+  kpi_weekend_avg:
+    label: Weekend Avg / Day
+    query: kpis
+    type: kpi
+    value: weekend_avg
+    style:
+      value:
+        format: currency_whole
+
+  cal_heatmap:
+    title: Won Revenue Calendar
+    subtitle: Average daily won revenue by weekday (row) and month (column)
+    query: calendar
+    type: heatmap
+    x: month
+    y: weekday
+    color: avg_won
+    x_label: Month
+    y_label: Weekday
+
+  monthly_bar:
+    title: Monthly Won Revenue
+    subtitle: Full data window, month by month
+    query: monthly
+    type: bar
+    x: month
+    y: total_won
+    y_label: Won Revenue ($)
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  weekday_avg_bar:
+    title: Weekday Effect
+    subtitle: Average won revenue per day, Monday–Sunday
+    query: weekday_avg
+    type: bar
+    x: weekday
+    y: avg_won
+    y_label: Avg Won Revenue ($)
+    style:
+      orientation: vertical
+      axis_y:
+        labels:
+          format: integer
+
+  weekday_insight:
+    type: callout
+    title: Weekends close only slightly below weekdays
+    message: >
+      Weekend deals close only slightly below weekdays on average, about 7%
+      lower, and the split is marginal rather than clean: Saturday is among the
+      strongest days, while Sunday is clearly the weakest. The single
+      best day on record closed at several times the typical daily average,
+      though it was not a lone spike: the runner-up came about 5% below it.
+
+rows:
+- height: 120
+  cols: [kpi_best_day, kpi_total_won, kpi_weekday_avg, kpi_weekend_avg]
+
+- text: >
+    Won revenue is spiky, and the day-of-week rhythm does not split along
+    the weekend: Thursday, Saturday and Friday lead, Monday through Wednesday
+    sit near the middle, and Sunday is the weakest day by a wide margin.
+    Monthly totals ramp through the back half of 2025 to a peak in December,
+    then settle onto a lower plateau before dropping in July. This
+    board plots every month in the record, so the opening bar covers only part of its month and is far
+    too thin to compare against the rest. The closing bar is nearly complete,
+    and the drop ahead of it is real rather than an artifact: July earned
+    about 28% less than June, and the partial month that follows is running
+    lower still per day. The calendar below
+    makes both rhythms visible at once: read down a column for a month's
+    weekday shape, across a row for a weekday's seasonal arc.
+
+- height: 300
+  cols: [cal_heatmap]
+
+- cols:
+  - width: "62%"
+    rows: [monthly_bar]
+  - rows: [weekday_avg_bar, weekday_insight]

@@ -1,0 +1,48 @@
+title: Billing by industry
+notes: |
+  Every query here reads the MetricFlow bundle in `semantics/`. `AGG()` aggregates a
+  dataset calculation, `account.industry` follows a relationship, and `billing` is a
+  constellation that joins invoices and charges on account and month without fan-out.
+queries:
+  by_industry:
+    type: sql
+    source: db
+    sql: |
+      SELECT account.industry AS industry,
+             AGG(invoiced_total) AS invoiced,
+             AGG(paid_total) AS paid,
+             AGG(collection_rate) AS collection_rate
+      FROM invoices
+      GROUP BY 1
+      ORDER BY 2 DESC
+  monthly:
+    type: sql
+    source: db
+    sql: |
+      SELECT month,
+             AGG(invoiced_total) AS invoiced,
+             AGG(charged_amount) AS charged
+      FROM billing
+      GROUP BY 1
+      ORDER BY 1
+charts:
+  invoiced:
+    title: Invoiced by industry
+    query: by_industry
+    type: bar
+    x: industry
+    y: invoiced
+  collection:
+    title: Collection rate
+    query: by_industry
+    type: table
+  monthly:
+    title: Invoiced and charged by month
+    query: monthly
+    type: line
+    x: month
+    y: [invoiced, charged]
+rows:
+- invoiced
+- collection
+- monthly

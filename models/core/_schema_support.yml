@@ -1,0 +1,65 @@
+version: 2
+
+# The zendesk package declares the `zendesk` source but its `tables:` list omits
+# satisfaction_rating (no staging model ships for it in the package -- see
+# stg_zendesk__satisfaction_rating.sql). Extend the same source name here so
+# our hand-rolled staging model can reference it via source().
+sources:
+  - name: zendesk
+    schema: "{{ var('zendesk_schema', 'zendesk') }}"
+    tables:
+      - name: satisfaction_rating
+
+models:
+  - name: ticket_comments
+    description: >
+      Ticket comment thread, one row per zendesk.ticket_comment. person_id
+      resolves the requester side: the end-user's zendesk.user.external_id is
+      persons.product_user_id. Agent-authored comments have no person --
+      staff are in employees via zendesk_user_id -- so person_id is null for
+      them.
+    columns:
+      - name: id
+        tests: [unique, not_null]
+      - name: ticket_id
+        tests:
+          - relationships:
+              arguments:
+                to: ref('tickets')
+                field: id
+      - name: person_id
+        description: Null for agent-authored comments -- see model description.
+
+  - name: ticket_events
+    description: >
+      Ticket field-history events (status/priority transitions), one row per
+      zendesk.ticket_field_history. field_name is not fully degenerate in
+      this fixture (status, priority, assignee, SLA and CSAT fields) so it is
+      kept rather than dropped.
+    columns:
+      - name: id
+        tests: [unique, not_null]
+      - name: ticket_id
+        tests:
+          - relationships:
+              arguments:
+                to: ref('tickets')
+                field: id
+
+  - name: satisfaction_ratings
+    description: >
+      CSAT ratings, one row per zendesk.satisfaction_rating. person_id
+      resolves through zendesk.user.external_id like ticket_comments.person_id.
+      assignee_id, group_id, and reason are dropped -- 100% blank in this
+      fixture.
+    columns:
+      - name: id
+        tests: [unique, not_null]
+      - name: ticket_id
+        tests:
+          - relationships:
+              arguments:
+                to: ref('tickets')
+                field: id
+      - name: person_id
+        description: Nullable in principle, but every requester_id in this fixture resolves.

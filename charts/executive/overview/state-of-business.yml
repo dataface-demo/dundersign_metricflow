@@ -1,0 +1,693 @@
+title: The State of the Business
+notes: "A cross-source executive briefing: growth, revenue, customer concentration, and support load in one narrative."
+queries:
+  monthly_all:
+    notes: One row per calendar month across the whole history; genuine signups exclude accounts flagged junk.
+    sql: |
+      SELECT
+        CAST(DATE_TRUNC('MONTH', date) AS DATE) AS month,
+        AGG(genuine_signups) AS genuine_signups,
+        AGG(junk_signups_metric) AS junk_signups,
+        AGG(documents) AS documents,
+        AGG(pipeline_created) AS pipeline,
+        AGG(won) AS won,
+        AGG(tickets_created_metric) AS tickets,
+        AGG(tickets_resolved_metric) AS tickets_resolved,
+        AGG(tickets_unresolved) AS tickets_unresolved
+      FROM main_serving.daily_metrics
+      GROUP BY
+        1
+  monthly:
+    notes: The latest 12 months, the current partial month included.
+    sql: |
+      SELECT * FROM (
+        SELECT *, ROW_NUMBER() OVER (ORDER BY month DESC) AS months_back
+        FROM {{ queries.monthly_all }}
+      )
+      WHERE months_back <= 12
+      ORDER BY month
+    formats:
+      pipeline: currency_whole
+      won: currency_whole
+  users_long:
+    notes: Each month's genuine signups on the baseline, with the users already there stacked above, so the
+      top edge is the running total since the first signup.
+    sql: |
+      WITH m AS (
+        SELECT
+          month,
+          genuine_signups,
+          SUM(genuine_signups) OVER (ORDER BY month) - genuine_signups AS existing_users,
+          ROW_NUMBER() OVER (ORDER BY month DESC) AS months_back
+        FROM {{ queries.monthly_all }}
+      )
+      SELECT month, user_type, users FROM (
+        SELECT month, 1 AS ord, 'New signups' AS user_type, genuine_signups AS users FROM m WHERE months_back <= 12
+        UNION ALL
+        SELECT month, 2, 'Existing users', existing_users FROM m WHERE months_back <= 12
+      )
+      ORDER BY month, ord
+  pipeline_months:
+    notes: Each month's opportunities, the amount won, its win rate, and the median monthly win rate applied
+      to its pipeline, drawn as a tick per bar.
+    sql: |
+      WITH rates AS (SELECT MEDIAN(1.0 * won / pipeline) AS median_rate FROM {{ queries.monthly }})
+      SELECT
+        month,
+        pipeline AS total_opportunities,
+        won,
+        1.0 * won / pipeline AS win_rate,
+        pipeline * rates.median_rate AS median_won,
+        rates.median_rate
+      FROM {{ queries.monthly }}
+      CROSS JOIN rates
+      ORDER BY 1
+    formats:
+      total_opportunities: currency_whole
+      won: currency_whole
+      median_won: currency_whole
+      win_rate: percent_whole
+  tickets_long:
+    sql: |
+      SELECT month, 'Resolved' AS state, tickets_resolved AS tickets FROM {{ queries.monthly }}
+      UNION ALL
+      SELECT month, 'Unresolved', tickets_unresolved FROM {{ queries.monthly }}
+      ORDER BY 1, 2
+  summary:
+    notes: Whole-history totals plus the last complete calendar quarter against the one before.
+    sql: |
+      WITH bounds AS (
+        SELECT
+          AGG(last_date) AS last_date,
+          AGG(end_month) AS end_month
+        FROM main_serving.daily_metrics
+      ), m AS (
+        SELECT
+          monthly_all.*,
+          DATE_DIFF('MONTH', monthly_all.month, bounds.end_month) AS months_back
+        FROM {{ queries.monthly_all }}
+        CROSS JOIN bounds
+      ), t AS (
+        SELECT
+          SUM(genuine_signups) AS genuine_signups,
+          SUM(junk_signups) AS junk_signups,
+          SUM(documents) AS documents,
+          SUM(pipeline) AS pipeline,
+          SUM(won) AS won,
+          SUM(tickets) AS tickets,
+          SUM(tickets_resolved) AS tickets_resolved,
+          SUM(CASE WHEN months_back BETWEEN 1 AND 3 THEN genuine_signups END) AS signups_recent,
+          SUM(CASE WHEN months_back BETWEEN 4 AND 6 THEN genuine_signups END) AS signups_prior,
+          SUM(CASE WHEN months_back BETWEEN 1 AND 3 THEN documents END) AS documents_recent,
+          SUM(CASE WHEN months_back BETWEEN 4 AND 6 THEN documents END) AS documents_prior,
+          SUM(CASE WHEN months_back BETWEEN 1 AND 3 THEN pipeline END) AS pipeline_recent,
+          SUM(CASE WHEN months_back BETWEEN 4 AND 6 THEN pipeline END) AS pipeline_prior,
+          SUM(CASE WHEN months_back BETWEEN 1 AND 3 THEN won END) AS won_recent,
+          SUM(CASE WHEN months_back BETWEEN 4 AND 6 THEN won END) AS won_prior
+        FROM m
+      )
+      SELECT
+        t.*,
+        bounds.last_date,
+        CAST(bounds.end_month - INTERVAL '3' MONTH AS DATE) AS recent_quarter,
+        CAST(bounds.end_month - INTERVAL '6' MONTH AS DATE) AS prior_quarter,
+        1.0 * tickets_resolved / tickets AS resolved_rate,
+        1.0 * won / pipeline AS won_share,
+        1.0 * tickets_resolved / tickets AS resolved_share,
+        tickets - tickets_resolved AS tickets_unresolved,
+        1.0 * signups_recent / signups_prior - 1 AS signups_change,
+        1.0 * documents_recent / documents_prior - 1 AS documents_change,
+        1.0 * pipeline_recent / pipeline_prior - 1 AS pipeline_change,
+        1.0 * won_recent / won_prior - 1 AS won_change
+      FROM t
+      CROSS JOIN bounds
+    formats:
+      genuine_signups: integer
+      documents: integer
+      pipeline: currency_whole
+      won: currency_whole
+      resolved_rate: percent_whole
+      signups_change: percent_delta
+      documents_change: percent_delta
+      pipeline_change: percent_delta
+      won_change: percent_delta
+  companies:
+    notes: Named customer companies only; junk accounts all carry the placeholder company Unknown.
+    sql: |
+      SELECT DISTINCT company_name FROM main.users WHERE NOT is_junk ORDER BY 1
+  company_usage:
+    notes: Tickets reach users through 'id_' || requester_id, because the two id columns differ in format.
+    sql: |
+      WITH u AS (
+        SELECT
+          company_name,
+          AGG(signups) AS users
+        FROM main.users
+        WHERE
+          NOT is_junk
+        GROUP BY
+          1
+      ), d AS (
+        SELECT
+          users.company_name,
+          COUNT(*) AS documents
+        FROM main.documents
+        JOIN main.users
+          ON documents.owner_user_id = users.id
+        WHERE
+          NOT users.is_junk
+        GROUP BY
+          1
+      ), k AS (
+        SELECT
+          users.company_name,
+          COUNT(*) AS tickets,
+          COUNT(CASE WHEN NOT tickets.status IN ('solved', 'closed') THEN 1 END) AS unresolved_tickets
+        FROM main.tickets
+        JOIN main.users
+          ON 'id_' || tickets.requester_id = users.id
+        WHERE
+          NOT users.is_junk
+        GROUP BY
+          1
+      )
+      SELECT
+        u.company_name AS company,
+        d.documents,
+        d.documents AS documents_bar,
+        1.0 * d.documents / SUM(d.documents) OVER () AS share_of_documents,
+        u.users,
+        1.0 * d.documents / u.users AS documents_per_user,
+        COALESCE(k.tickets, 0) AS tickets,
+        COALESCE(k.unresolved_tickets, 0) AS unresolved_tickets
+      FROM u
+      JOIN d
+        ON u.company_name = d.company_name
+      LEFT JOIN k
+        ON u.company_name = k.company_name
+      ORDER BY
+        d.documents DESC
+    formats:
+      share_of_documents: percent
+      documents_per_user: "number"
+  company_rows:
+    notes: Every company plus a total row, so the table reads as complete.
+    sql: |
+      SELECT company, documents, documents_bar, share_of_documents, users, documents_per_user, tickets, unresolved_tickets, 'value' AS row_role
+      FROM {{ queries.company_usage }}
+      UNION ALL
+      SELECT 'Total', SUM(documents), NULL, 1.0, SUM(users), 1.0 * SUM(documents) / SUM(users), SUM(tickets), SUM(unresolved_tickets), 'total'
+      FROM {{ queries.company_usage }}
+      ORDER BY 9 DESC, 2 DESC
+    formats:
+      share_of_documents: percent
+      documents_per_user: "number"
+  company_summary:
+    sql: |
+      WITH r AS (SELECT *, ROW_NUMBER() OVER (ORDER BY documents DESC) AS doc_rank FROM {{ queries.company_usage }})
+      SELECT
+        MAX(CASE WHEN doc_rank = 1 THEN company END) AS top_company,
+        MAX(CASE WHEN doc_rank = 2 THEN company END) AS second_company,
+        MAX(CASE WHEN doc_rank = 3 THEN company END) AS third_company,
+        SUM(CASE WHEN doc_rank <= 3 THEN share_of_documents END) AS top3_share,
+        COUNT(*) AS company_count
+      FROM r
+  priority_split:
+    notes: One row per priority with resolved and unresolved counts, plus the all-ticket total for the percent
+      axis.
+    sql: |
+      SELECT
+        priority,
+        COUNT(CASE WHEN state = 'Resolved' THEN 1 END) AS resolved,
+        COUNT(CASE WHEN state = 'Unresolved' THEN 1 END) AS unresolved,
+        SUM(COUNT(*)) OVER () AS all_tickets
+      FROM (
+        SELECT
+          CASE priority WHEN 'urgent' THEN 'Urgent' WHEN 'high' THEN 'High' WHEN 'normal' THEN 'Normal' ELSE 'Low' END AS priority,
+          CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END AS priority_order,
+          CASE WHEN status IN ('solved', 'closed') THEN 'Resolved' ELSE 'Unresolved' END AS state
+        FROM main.tickets
+      )
+      GROUP BY priority, priority_order
+      ORDER BY priority_order
+  ticket_state:
+    sql: |
+      SELECT
+        AGG(open_tickets) AS unsolved_tickets,
+        AGG(solved_tickets) AS solved_tickets,
+        AGG(urgent_unresolved) AS urgent_unresolved,
+        COUNT(
+          CASE
+            WHEN NOT status IN ('solved', 'closed')
+            AND created_at < (
+              SELECT
+                MAX(created_at)
+              FROM main.tickets
+            ) - INTERVAL '30' DAY
+            THEN 1
+          END
+        ) AS unresolved_over_30_days
+      FROM main.tickets
+  ticket_speed:
+    notes: Median hours from creation to final solve over solved tickets an agent was assigned to; unassigned
+      tickets were closed by automation.
+    sql: |
+      WITH solved AS (
+        SELECT e.ticket_id, MAX(e.valid_starting_at) AS solved_at
+        FROM main.ticket_events e
+        JOIN main.tickets t ON t.id = e.ticket_id
+        WHERE e.field_name = 'status'
+          AND e.value = 'solved'
+          AND t.status = 'solved'
+        GROUP BY 1
+      ),
+      resolved AS (
+        SELECT date_diff('hour', t.created_at, solved.solved_at) AS resolution_hours
+        FROM main.tickets t
+        JOIN solved ON solved.ticket_id = t.id
+        WHERE NULLIF(t.assignee_id, '') IS NOT NULL
+      )
+      SELECT MEDIAN(resolution_hours) AS median_hours_to_solve
+      FROM resolved
+
+charts:
+  kpi_signups:
+    type: kpi
+    query: summary
+    value: genuine_signups
+    label: Genuine signups to date
+    support:
+      value: signups_change
+      label: QoQ
+  kpi_documents:
+    type: kpi
+    query: summary
+    value: documents
+    label: Documents created
+    support:
+      value: documents_change
+      label: QoQ
+  kpi_pipeline:
+    type: kpi
+    query: summary
+    value: pipeline
+    label: Pipeline created
+    support:
+      value: pipeline_change
+      label: QoQ
+  won_revenue_kpi:
+    type: kpi
+    query: summary
+    value: won
+    label: Won revenue
+    support:
+      value: won_change
+      label: quarter over quarter
+  kpi_resolved:
+    type: kpi
+    query: summary
+    value: resolved_rate
+    label: Tickets resolved
+    support:
+      value: tickets_unresolved
+      label: still unresolved
+  signups_chart:
+    type: bar
+    height: 260
+    query: users_long
+    title: Total Users and New Signups
+    subtitle: "New signups on the baseline, existing users above; excludes {{ queries.summary.one.junk_signups |
+      format(',') }} signups flagged as junk"
+    annotations:
+    - type: band
+      x:
+        from: max()
+      series: total
+      text: Current
+    x: month
+    y: users
+    color: user_type
+    style:
+      stack: zero
+      series_order: data
+      key:
+        legend:
+          position:
+            edge: "top"
+  documents_chart:
+    type: bar
+    height: 260
+    query: monthly
+    title: Documents Created Each Month
+    annotations:
+    - type: band
+      x:
+        from: max()
+      text: Current
+    x: month
+    y: documents
+  pipeline_chart:
+    type: bar
+    query: pipeline_months
+    title: Won Revenue Against Total Opportunities
+    height: 350
+    subtitle: "Dated to the month the opportunity was opened; recent months may still close. The median month wins
+      {{ queries.pipeline_months.rows[0].median_rate | format('.0%') }}."
+    annotations:
+    - type: band
+      x:
+        from: max()
+      text: Current
+    x: month
+    y: total_opportunities
+    style:
+      color:
+        categorical:
+          palette:
+          - chrome[6]
+          - category[1]
+          - category[1]
+    layers:
+    - type: bar
+      query: pipeline_months
+      y: won
+      label: Opportunities won
+      style:
+        marks:
+          bar:
+            band_width: 0.35
+    - type: line
+      query: pipeline_months
+      y: median_won
+      label: Median win rate
+      style:
+        marks:
+          line:
+            curve: step
+            connect: false
+    support_table:
+    - aggregate: max
+      source: win_rate
+      format: percent_whole
+      label: Win rate
+  top_companies_table:
+    type: table
+    query: company_rows
+    title: Documents, Users and Support by Company
+    subtitle: Excludes junk accounts, so totals run below the headline figures
+    row_role: row_role
+    style:
+      columns:
+        company:
+          link: "?company={{ company }}"
+        row_role:
+          visible: false
+        share_of_documents:
+          label: Share of total documents
+        documents_per_user:
+          scale:
+            background:
+              palette: dbt-seq-blue
+        documents:
+          align: right
+        documents_bar:
+          label: ""
+          spark:
+            type: bar
+  ticket_month_chart:
+    type: bar
+    height: 210
+    query: tickets_long
+    title: Tickets by Month Opened
+    subtitle: Each ticket's current state
+    annotations:
+    - type: band
+      x:
+        from: max()
+      series: total
+      text: Current
+    x: month
+    y: tickets
+    color: state
+    style:
+      stack: zero
+      series_order: data
+      axis_y:
+        labels:
+          format:
+            spec: ",d"
+            prefix: "   "
+      key:
+        legend:
+          position:
+            edge: "top"
+  ticket_priority_chart:
+    type: custom
+    query: priority_split
+    title: Current State by Priority
+    subtitle: Tickets on top, share of all tickets below
+    x: priority
+    style:
+      aspect_ratio: 2.7
+    svg: |
+      {#---
+      description: Horizontal stacked bars, resolved on the baseline, with the count axis mirrored as percent of all tickets.
+      channels:
+        x: {}
+      ---#}
+      {% set fam = style.font.family %}
+      {% set ink = style.fonts.secondary.color %}
+      {% set grid = style.charts.axis.grid.color %}
+      {% set c_res = color_for('Resolved', 'state') %}
+      {% set c_unres = color_for('Unresolved', 'state') %}
+      {% set label_w = 64 %}
+      {% set top_pad = 44 %}
+      {% set bottom_pad = 26 %}
+      {% set ns = namespace(m=0) %}
+      {% for r in rows %}{% if r.resolved + r.unresolved > ns.m %}{% set ns.m = r.resolved + r.unresolved %}{% endif %}{% endfor %}
+      {% set all_tickets = rows[0].all_tickets %}
+      {% set x = d3.scale_linear([0, ns.m], [label_w, width - 24]).nice(4) %}
+      {% set y = d3.scale_band(rows | map(attribute=channels.x) | list, [top_pad, height - bottom_pad], padding=0.25) %}
+      <g font-family="{{ fam }}" font-size="12" fill="{{ ink }}">
+        <rect x="{{ label_w }}" y="2" width="10" height="10" fill="{{ c_res }}"/>
+        <text x="{{ label_w + 14 }}" y="11">Resolved</text>
+        <rect x="{{ label_w + 84 }}" y="2" width="10" height="10" fill="{{ c_unres }}"/>
+        <text x="{{ label_w + 98 }}" y="11">Unresolved</text>
+        {% for v in x.ticks(4) %}
+          <line x1="{{ x(v) }}" x2="{{ x(v) }}" y1="{{ top_pad - 6 }}" y2="{{ height - bottom_pad + 4 }}" stroke="{{ grid }}" stroke-width="1"/>
+          <text x="{{ x(v) }}" y="{{ top_pad - 10 }}" text-anchor="middle">{{ v | format(',d') }}</text>
+          <text x="{{ x(v) }}" y="{{ height - 8 }}" text-anchor="middle">{{ (v / all_tickets) | format('.0%') }}</text>
+        {% endfor %}
+        {% for r in rows %}
+          {% set by = y(r[channels.x]) %}
+          <text x="0" y="{{ by + y.bandwidth() / 2 + 4 }}">{{ r[channels.x] }}</text>
+          <rect x="{{ x(0) }}" y="{{ by }}" width="{{ x(r.resolved) - x(0) }}" height="{{ y.bandwidth() }}" fill="{{ c_res }}"/>
+          <rect x="{{ x(r.resolved) }}" y="{{ by }}" width="{{ x(r.resolved + r.unresolved) - x(r.resolved) }}" height="{{ y.bandwidth() }}" fill="{{ c_unres }}"/>
+        {% endfor %}
+        <line x1="{{ x(0) }}" x2="{{ x(0) }}" y1="{{ top_pad - 6 }}" y2="{{ height - bottom_pad + 4 }}" stroke="{{ ink }}" stroke-width="1"/>
+      </g>
+
+rows:
+- text: |
+    **Drill into the sections behind these numbers:** [Win/Loss](/revenue-ops/pipeline/win-loss-anatomy)  ·  [Document Volume](/product-analytics/documents/volume)  ·  [Support Workload](/customer-support/backlog/workload)  ·  [All Accounts](/revenue-ops/accounts/list)
+
+- cols:
+  - width: 33.3%
+    text: |
+      **Data through {{ queries.summary.one.last_date | format('%B %-d, %Y') }}.** Genuine signups were {{ queries.summary.one.signups_recent | format(',') }} in {{ queries.summary.one.recent_quarter | format('Q%q %Y') }} against {{ queries.summary.one.signups_prior | format(',') }} in {{ queries.summary.one.prior_quarter | format('Q%q %Y') }}, while documents went from {{ queries.summary.one.documents_prior | format(',') }} to {{ queries.summary.one.documents_recent | format(',') }}. Sales has opened {{ queries.summary.one.pipeline | format('$,.0f') }} of pipeline and won {{ queries.summary.one.won | format('$,.0f') }}, {{ queries.summary.one.won_share | format('.0%') }} of it. Support has resolved {{ queries.summary.one.resolved_share | format('.0%') }} of tickets; {{ queries.ticket_state.one.urgent_unresolved }} urgent tickets remain unresolved.
+  - width: 66.7%
+    cols:
+    - won_revenue_kpi
+    - kpi_pipeline
+    - kpi_documents
+    - kpi_signups
+    - kpi_resolved
+- cols:
+  - width: 66.7%
+    rows:
+    - pipeline_chart
+    - top_companies_table
+    - text: |
+        {{ queries.company_summary.one.top_company }}, {{ queries.company_summary.one.second_company }} and {{ queries.company_summary.one.third_company }} lead, but together they make {{ queries.company_summary.one.top3_share | format('.0%') }} of documents across {{ queries.company_summary.one.company_count }} companies, so no single customer dominates usage.
+  - width: 33.3%
+    rows:
+    - title: Users and Documents
+      rows:
+      - signups_chart
+      - documents_chart
+    - title: Support
+      rows:
+      - text: |
+          Customers opened **{{ queries.summary.one.tickets }}** tickets. Support has solved **{{ queries.ticket_state.one.solved_tickets }}**. The other **{{ queries.ticket_state.one.unsolved_tickets }}** are still open, pending or on hold, and **{{ queries.ticket_state.one.unresolved_over_30_days }}** of those have waited more than 30 days. Tickets an agent worked take a median of **{{ queries.ticket_speed.one.median_hours_to_solve | format('.0f') }} hours** to solve, from creation to final solve.
+      - ticket_month_chart
+      - ticket_priority_chart
+- title: "One Company: {{ company or 'All Companies' }}"
+  style:
+    variables:
+      position: top
+  variables:
+    company:
+      options:
+        query: companies
+        column: company_name
+      default: Aperture
+  queries:
+    one_monthly:
+      sql: |
+        WITH months AS (
+          SELECT month FROM {{ queries.monthly }}
+        ),
+        d AS (
+          SELECT
+            CAST(date_trunc('month', documents.created_at) AS DATE) AS month,
+            COUNT(*) AS documents
+          FROM main.documents
+          JOIN main.users ON documents.owner_user_id = users.id
+          WHERE NOT users.is_junk AND {{ filter('users.company_name', company) }}
+          GROUP BY 1
+        ),
+        avg_company AS (
+          SELECT
+            CAST(date_trunc('month', documents.created_at) AS DATE) AS month,
+            1.0 * COUNT(*) / COUNT(DISTINCT users.company_name) AS average_company
+          FROM main.documents
+          JOIN main.users ON documents.owner_user_id = users.id
+          WHERE NOT users.is_junk
+          GROUP BY 1
+        )
+        SELECT
+          months.month,
+          COALESCE(d.documents, 0) AS selected_company,
+          avg_company.average_company
+        FROM months
+        LEFT JOIN d ON months.month = d.month
+        LEFT JOIN avg_company ON months.month = avg_company.month
+        ORDER BY 1
+    one_long:
+      sql: |
+        SELECT month, series, documents FROM (
+          SELECT
+            month,
+            1 AS ord,
+            (SELECT CASE WHEN COUNT(DISTINCT company_name) = 1 THEN MIN(company_name) ELSE 'All companies' END
+             FROM main.users WHERE NOT is_junk AND {{ filter('company_name', company) }}) AS series,
+            selected_company AS documents
+          FROM {{ queries.one_monthly }}
+          UNION ALL
+          SELECT month, 2, 'Average', average_company FROM {{ queries.one_monthly }}
+        )
+        ORDER BY month, ord
+    partial_month:
+      notes: The latest month, when the data ends before that month does; no row once the month is complete.
+      sql: |
+        SELECT CAST(date_trunc('month', MAX(date)) AS DATE) AS month
+        FROM main_serving.daily_metrics
+        HAVING CAST(date_trunc('month', MAX(date) + 1) AS DATE) = CAST(date_trunc('month', MAX(date)) AS DATE)
+    one_line:
+      notes: Complete months only, the average first so the company's line draws on top of it.
+      sql: |
+        SELECT month, series, documents
+        FROM {{ queries.one_long }}
+        WHERE month NOT IN (SELECT month FROM {{ queries.partial_month }})
+        ORDER BY month, CASE WHEN series = 'Average' THEN 1 ELSE 2 END
+    one_current:
+      notes: The incomplete month alone, drawn as points so no line runs into it.
+      sql: |
+        SELECT month, series, documents
+        FROM {{ queries.one_long }}
+        WHERE month IN (SELECT month FROM {{ queries.partial_month }})
+        ORDER BY month, CASE WHEN series = 'Average' THEN 1 ELSE 2 END
+    one_summary:
+      sql: |
+        SELECT
+          COUNT(*) AS company_rows,
+          SUM(documents) AS documents,
+          SUM(share_of_documents) AS share_of_documents,
+          SUM(users) AS users,
+          1.0 * SUM(documents) / SUM(users) AS documents_per_user,
+          SUM(tickets) AS tickets,
+          SUM(unresolved_tickets) AS unresolved_tickets
+        FROM {{ queries.company_usage }}
+        WHERE {{ filter('company', company) }}
+      formats:
+        documents: integer
+        share_of_documents: percent
+        documents_per_user: "number"
+  charts:
+    one_documents:
+      type: kpi
+      query: one_summary
+      value: documents
+      label: Documents created
+      support:
+        value: share_of_documents
+        label: of all customer documents
+    one_users:
+      type: kpi
+      query: one_summary
+      value: users
+      label: Users
+      support:
+        value: documents_per_user
+        label: documents per user
+    one_tickets_kpi:
+      type: kpi
+      query: one_summary
+      value: tickets
+      label: Tickets raised
+      support:
+        value: unresolved_tickets
+        label: still unresolved
+    one_trend:
+      type: line
+      height: 400
+      query: one_line
+      title: "{{ company or 'All companies' }}: Documents Each Month, Against the Average Company"
+      subtitle: "{% if queries.partial_month.rows %}Dots mark {{ queries.partial_month.rows[0].month | format('%B')
+        }}, still in progress{% endif %}"
+      layers:
+      - type: scatter
+        query: one_current
+        x: month
+        y: documents
+        color: series
+      x: month
+      y: documents
+      color: series
+      style:
+        color:
+          categorical:
+            palette:
+            - chrome[5]
+            - category[1]
+        key:
+          type: "direct"
+  cols:
+  - width: 33.3%
+    rows:
+    - one_documents
+    - one_users
+    - one_tickets_kpi
+    - text: |
+        Pick a company to narrow this section; everything above stays whole-company. Pipeline is not shown here because the sales metrics carry no company field.
+  - width: 66.7%
+    rows:
+    - one_trend
+style:
+  frame:
+    max_width: 1680
+  charts:
+    category_colors:
+      series:
+        values:
+          Average: chrome[5]
+      user_type:
+        values:
+          New signups: category[1]
+          Existing users: chrome[6]
+      state:
+        values:
+          Resolved: category[1]
+          Unresolved: category[5]
+    support_table:
+      position: bottom

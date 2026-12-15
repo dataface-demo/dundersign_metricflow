@@ -1,0 +1,192 @@
+theme: neon
+title: Operations Pulse
+notes: "A single cross-source read on operational health: acquisition, product engagement, sales pipeline, and support
+  load, in one pulse instead of five separate boards."
+
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  latest_kpis:
+    sql: |
+      SELECT
+        AGG(active_users_metric) AS active_users,
+        AGG(docs_completed) AS docs_completed,
+        AGG(tickets_created_metric) AS tickets_created,
+        AGG(pipeline_created) AS pipeline_amount,
+        AGG(won) AS won_amount,
+        AGG(resolution_rate) AS resolution_rate
+      FROM main_serving.daily_metrics
+      WHERE
+        date >= (
+          SELECT
+            DATE_TRUNC('MONTH', MAX(date))
+          FROM main_serving.daily_metrics
+        ) - INTERVAL '1' MONTH
+        AND date < (
+          SELECT
+            DATE_TRUNC('MONTH', MAX(date))
+          FROM main_serving.daily_metrics
+        )
+
+  # daily_metrics starts and stops mid-month, so both edge months are partial.
+  # Trimming to whole months keeps a 5-day stub from rendering as a collapse.
+  monthly:
+    sql: |
+      WITH bounds AS (
+        SELECT
+          AGG(first_full) AS first_full,
+          AGG(current_month) AS last_partial
+        FROM main_serving.daily_metrics
+      )
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        SUM(active_users) AS active_users,
+        SUM(documents_completed) AS docs_completed,
+        SUM(tickets_created) AS tickets_created,
+        SUM(pipeline_amount) AS pipeline_amount,
+        SUM(won_amount) AS won_amount,
+        ROUND(1.0 * SUM(tickets_resolved) / NULLIF(SUM(tickets_created), 0), 3) AS resolution_rate
+      FROM main_serving.daily_metrics, bounds
+      WHERE
+        date >= bounds.first_full AND date < bounds.last_partial AND {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+charts:
+  kpi_active_users:
+    label: Active Users (Last Month)
+    query: latest_kpis
+    type: kpi
+    value: active_users
+
+  kpi_docs_completed:
+    label: Documents Completed (Last Month)
+    query: latest_kpis
+    type: kpi
+    value: docs_completed
+
+  kpi_pipeline:
+    label: Pipeline (Last Month)
+    query: latest_kpis
+    type: kpi
+    value: pipeline_amount
+    style:
+      value:
+        format: currency_whole
+
+  kpi_won:
+    label: Won Revenue (Last Month)
+    query: latest_kpis
+    type: kpi
+    value: won_amount
+    style:
+      value:
+        format: currency_whole
+
+  kpi_resolution_rate:
+    label: Ticket Resolution Rate (Last Month)
+    query: latest_kpis
+    type: kpi
+    value: resolution_rate
+    style:
+      value:
+        format: percent_whole
+
+  kpi_tickets_created:
+    label: Tickets Created (Last Month)
+    query: latest_kpis
+    type: kpi
+    value: tickets_created
+
+  active_users_trend:
+    title: Active Users
+    notes: Product engagement, monthly.
+    query: monthly
+    type: area
+    x: month
+    y: active_users
+
+  pipeline_trend:
+    title: Pipeline Generated
+    notes: "Sales pipeline, monthly: spiky by nature."
+    query: monthly
+    type: bar
+    x: month
+    y: pipeline_amount
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+  engagement_vs_support:
+    title: Product Activity vs. Support Load
+    notes: Each point is one month, document completions against tickets opened, sized by active users.
+    query: monthly
+    type: scatter
+    x: docs_completed
+    y: tickets_created
+    size: active_users
+    x_label: Documents Completed
+    y_label: Tickets Created
+
+  monthly_detail_table:
+    title: Monthly Detail
+    query: monthly
+    type: table
+    style:
+      columns:
+        active_users:
+          label: Active Users
+          align: right
+        docs_completed:
+          label: Completed
+          align: right
+        pipeline_amount:
+          label: Pipeline
+          format: currency_whole
+          align: right
+        won_amount:
+          label: Won
+          format: currency_whole
+          align: right
+        resolution_rate:
+          label: Resolved %
+          format: percent_whole
+          align: right
+
+        tickets_created:
+          visible: false
+rows:
+- text: |
+    **Go deeper:** [Product Adoption](/product-analytics/engagement/sessions)  ·  [Pipeline & Reps](/revenue-ops/reps/rep-leaderboard)  ·  [Support Workload](/customer-support/backlog/workload)
+
+- cols:
+  - active_users_trend
+  - pipeline_trend
+  - engagement_vs_support
+
+  # Framing prose beside the KPI cluster, height-matched so neither column
+  # leaves dead space; the detail table moved to its own full-width row.
+- cols:
+  - width: "42%"
+    title: Reading the pulse
+    text: >
+      Four independent signals anchor this board: how many people are active in the
+      product, how much they're completing, what sales is generating in pipeline, and
+      how the support queue is absorbing the load. None of these move in lockstep:
+      pipeline is the noisiest line here, spiking early and then oscillating without a
+      clear trend, while active users have climbed substantially over the same span.
+      In the scatter above, ticket volume climbs with product activity through the
+      ramp, then holds in a fairly narrow band while document completions swing more
+      widely, so support load per unit of activity is easing rather than growing.
+  - width: "58%"
+    rows:
+    - cols: [kpi_active_users, kpi_docs_completed, kpi_pipeline]
+    - cols: [kpi_won, kpi_resolution_rate, kpi_tickets_created]
+
+- cols:
+  - monthly_detail_table

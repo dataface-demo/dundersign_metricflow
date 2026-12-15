@@ -1,0 +1,164 @@
+title: Template Usage & Completion
+theme: paper
+notes: |
+  Which document templates get used, and how well they close. Only about a
+  quarter of documents carry a `template_id` (the rest were drafted from
+  scratch), so templates are grouped here by document title instead, which
+  maps cleanly one-to-one onto every template category in the `templates`
+  table and covers every document (no unmatched rows).
+
+variables:
+  date_range:
+    input: daterange
+  template:
+    input: multiselect
+    options:
+      query: template_options
+      column: template
+
+queries:
+  template_options:
+    sql: |
+      SELECT DISTINCT title AS template
+      FROM main.documents
+      ORDER BY title
+
+  kpis:
+    sql: |
+      SELECT
+        AGG(template_count) AS template_count,
+        AGG(total_documents) AS total_uses,
+        AGG(completion_rate) AS completion_rate,
+        AGG(avg_pages) AS avg_pages
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }} AND {{ filter('title', template) }}
+
+  template_stats:
+    sql: |
+      SELECT
+        title AS template,
+        AGG(total_documents) AS uses,
+        AGG(completion_rate_metric) AS completion_rate,
+        AGG(avg_pages) AS avg_pages
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }} AND {{ filter('title', template) }}
+      GROUP BY
+        title
+      ORDER BY
+        uses DESC
+
+  page_count_dist:
+    sql: |
+      SELECT
+        CAST(page_count AS TEXT) AS pages,
+        AGG(total_documents) AS documents
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }}
+      GROUP BY
+        page_count
+      ORDER BY
+        page_count
+
+  monthly_volume:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', created_at) AS month,
+        AGG(total_documents) AS documents_created
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }}
+      GROUP BY
+        month
+      ORDER BY
+        month
+
+charts:
+  template_count_kpi:
+    label: Template Categories
+    query: kpis
+    type: kpi
+    value: template_count
+
+  total_uses_kpi:
+    label: Total Uses
+    query: kpis
+    type: kpi
+    value: total_uses
+
+  completion_rate_kpi:
+    label: Completion Rate
+    query: kpis
+    type: kpi
+    value: completion_rate
+    style:
+      value:
+        format: percent
+
+  avg_pages_kpi:
+    label: Avg Pages
+    query: kpis
+    type: kpi
+    value: avg_pages
+
+  template_table:
+    title: Template Detail
+    subtitle: "Every template category: uses, completion rate, and average page count"
+    query: template_stats
+    type: table
+    link: /product-analytics/documents/template?template={{ template }}
+    style:
+      columns:
+        uses:
+          align: right
+        completion_rate:
+          label: Completion Rate
+          format: percent
+          align: right
+        avg_pages:
+          label: Avg Pages
+          format: ".1f"
+          align: right
+
+  page_count_bar:
+    title: Documents by Page Count
+    query: page_count_dist
+    type: bar
+    x: pages
+    y: documents
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  monthly_volume_line:
+    title: Document Volume by Month
+    query: monthly_volume
+    type: line
+    x: month
+    y: documents_created
+
+rows:
+- height: 110
+  cols:
+  - template_count_kpi
+  - total_uses_kpi
+  - completion_rate_kpi
+  - avg_pages_kpi
+
+- title: How templates perform
+  text: >
+    Every one of Dundersign's documents starts from one of the template
+    categories: contracts, agreements, and forms sent out for signature.
+    Usage is broadly even: the busiest template, Lease Agreement, is only
+    slightly ahead of the least-used, Sales Contract: no runaway favorite.
+    Completion holds just as steady across every category, so no template is
+    meaningfully harder to close than another.
+
+- height: 420
+  cols:
+  - width: "62%"
+    rows: [template_table]
+  - rows: [page_count_bar, monthly_volume_line]

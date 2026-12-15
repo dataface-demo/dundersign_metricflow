@@ -1,0 +1,226 @@
+theme: paper
+title: Unit Economics
+notes: "How much document activity, revenue, and support load each active user generates, and how that's shifted
+  as Dundersign has scaled."
+
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  overall_ratios:
+    sql: |
+      SELECT
+        AGG(docs_per_user) AS docs_per_user,
+        AGG(rev_per_user) AS rev_per_user,
+        AGG(tickets_per_100_users) AS tickets_per_100_users
+      FROM main_serving.daily_metrics
+      WHERE
+        date >= (
+          SELECT
+            DATE_TRUNC('MONTH', MIN(date)) + INTERVAL '1' MONTH
+          FROM main_serving.daily_metrics
+        )
+        AND date < (
+          SELECT
+            DATE_TRUNC('MONTH', MAX(date))
+          FROM main_serving.daily_metrics
+        )
+        AND {{ filter_date_range('date', date_range) }}
+
+  ratio_trend:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        AGG(active_users_metric) AS active_users,
+        AGG(docs_per_user) AS docs_per_user,
+        AGG(rev_per_user) AS rev_per_user,
+        AGG(tickets_per_100_users) AS tickets_per_100_users
+      FROM main_serving.daily_metrics
+      WHERE
+        date >= (
+          SELECT
+            DATE_TRUNC('MONTH', MIN(date)) + INTERVAL '1' MONTH
+          FROM main_serving.daily_metrics
+        )
+        AND date < (
+          SELECT
+            DATE_TRUNC('MONTH', MAX(date))
+          FROM main_serving.daily_metrics
+        )
+        AND {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  ticket_load:
+    notes: First and latest charted month of the tickets-per-100-users trend, for the prose.
+    sql: |
+      SELECT
+        (SELECT tickets_per_100_users FROM {{ queries.ratio_trend }} ORDER BY month LIMIT 1) AS first_ratio,
+        (SELECT tickets_per_100_users FROM {{ queries.ratio_trend }} ORDER BY month DESC LIMIT 1) AS latest_ratio
+
+  ratio_table:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        AGG(active_users_metric) AS active_users,
+        AGG(docs_per_user) AS docs_per_user,
+        AGG(rev_per_user_metric) AS rev_per_user,
+        AGG(tickets_per_100_users) AS tickets_per_100_users
+      FROM main_serving.daily_metrics
+      WHERE
+        date >= (
+          SELECT
+            DATE_TRUNC('MONTH', MIN(date)) + INTERVAL '1' MONTH
+          FROM main_serving.daily_metrics
+        )
+        AND date < (
+          SELECT
+            DATE_TRUNC('MONTH', MAX(date))
+          FROM main_serving.daily_metrics
+        )
+        AND {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+charts:
+  docs_per_user_kpi:
+    label: Docs Created per Active User
+    query: overall_ratios
+    type: kpi
+    value: docs_per_user
+
+  rev_per_user_kpi:
+    label: Won Revenue per Active User
+    query: overall_ratios
+    type: kpi
+    value: rev_per_user
+    style:
+      value:
+        format: currency_full
+
+  tickets_per_user_kpi:
+    label: Tickets per 100 Active Users
+    query: overall_ratios
+    type: kpi
+    value: tickets_per_100_users
+
+  docs_trend:
+    title: Documents Created per Active User
+    query: ratio_trend
+    type: area
+    x: month
+    y: docs_per_user
+    height: 190
+
+  rev_trend:
+    title: Won Revenue per Active User
+    query: ratio_trend
+    type: line
+    x: month
+    y: rev_per_user
+    y_label: Revenue per User ($)
+    height: 190
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  tickets_trend:
+    title: Tickets per 100 Active Users
+    query: ratio_trend
+    type: line
+    x: month
+    y: tickets_per_100_users
+    height: 190
+
+  ratio_detail_table:
+    title: Monthly Unit Economics
+    query: ratio_table
+    type: table
+    style:
+      columns:
+        active_users:
+          label: Active Users
+          align: right
+        docs_per_user:
+          label: Docs / User
+          format: number_full
+          align: right
+        rev_per_user:
+          label: Won Revenue / User
+          format: currency_full
+          align: right
+        tickets_per_100_users:
+          label: Tickets / 100 Users
+          format: number_full
+          align: right
+
+rows:
+- text: |
+    **Go deeper:** [Product Adoption](/executive/growth/product-adoption)  ·  [Bookings & ARR](/executive/growth/bookings-arr)  ·  [Resolution Time](/customer-support/sla/resolution-time)
+
+- cols:
+  - width: "48%"
+    text: |
+      As Dundersign's user base has grown from a few hundred active users to
+      several thousand a month, the more useful question isn't how much total
+      activity the
+      platform generates: it's how much activity each active user generates, and
+      whether that's holding up as the base scales. This briefing tracks three
+      per-user ratios across every full month on record: documents created per
+      active user, won revenue per active user, and support tickets per
+      100 active users. The KPI tiles alongside show where each ratio lands over
+      the full period; the sections below trace how each has moved as the base scaled.
+  - width: "52%"
+    rows:
+    - cols: [docs_per_user_kpi, rev_per_user_kpi, tickets_per_user_kpi]
+
+- cols:
+  - width: "48%"
+    title: Document Activity Holds Steady
+    text: |
+      Documents created per active user bounces between about 1.4 and 2.3 once the
+      base filled out, with no sustained upward or downward drift and recurring
+      bumps in December, March and June. In other
+      words, even as the user base has grown several times over across the
+      window charted here, document activity has scaled right alongside it rather
+      than diluting.
+  - width: "52%"
+    rows: [docs_trend]
+
+- cols:
+  - width: "48%"
+    title: Revenue per User Is Sliding
+    text: |
+      Won revenue per active user has drifted down steadily, from about $3.16 in October
+      to $0.84 in July, a clear downtrend rather than noise. Unlike document
+      activity, revenue is not keeping pace with the growth in the user base.
+
+      **What to Watch:** Revenue per user is the ratio most worth tracking next.
+      It's the one ratio of the three that trends down, and the one place a real dilution trend
+      (more free/low-tier users diluting an average built on healthier plans) would
+      show up first, which is what the steady decline looks like. The current month
+      is excluded here because it is still in progress in this dataset.
+  - width: "52%"
+    rows: [rev_trend]
+
+- cols:
+  - width: "48%"
+    title: Support Load per User Has Fallen
+    text: |
+      The clearest trend in this set: tickets per 100 active users has fallen from
+      **{{ queries.ticket_load.one.first_ratio | format('.1f') }}** in the first charted month to
+      **{{ queries.ticket_load.one.latest_ratio | format('.1f') }}** in the latest full month. Much of
+      that fall comes early, while the first signups were too few to make a fair comparison, and the
+      ratio then drifts lower more slowly. Support
+      load is not scaling with the user base; it's shrinking relative to it, a
+      sign the product or support process is absorbing growth well.
+  - width: "52%"
+    rows: [tickets_trend]
+
+- cols: [ratio_detail_table]

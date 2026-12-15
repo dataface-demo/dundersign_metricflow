@@ -1,0 +1,218 @@
+title: Deal Velocity
+notes: How long deals take to close, and where the time actually goes.
+
+variables:
+  date_range:
+    input: daterange
+  lead_source:
+    input: multiselect
+    options:
+      query: lead_source_options
+      column: lead_source
+
+queries:
+  lead_source_options:
+    sql: |
+      SELECT DISTINCT lead_source
+      FROM main.opportunities
+      ORDER BY 1
+
+  kpis:
+    sql: |
+      SELECT
+        AGG(avg_days) AS avg_days,
+        AGG(median_days) AS median_days,
+        AGG(fastest_days) AS fastest_days,
+        AGG(slowest_days) AS slowest_days
+      FROM main.opportunities
+      WHERE
+        is_closed AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
+
+  days_to_close_dist:
+    sql: |
+      SELECT
+        bucket,
+        bucket_start,
+        outcome,
+        COUNT(*) AS deal_count
+      FROM (
+        SELECT
+          CASE
+            WHEN d < 15 THEN '0-14'
+            WHEN d < 30 THEN '15-29'
+            WHEN d < 45 THEN '30-44'
+            WHEN d < 60 THEN '45-59'
+            WHEN d < 75 THEN '60-74'
+            ELSE '75+'
+          END AS bucket,
+          CASE
+            WHEN d < 15 THEN 0
+            WHEN d < 30 THEN 15
+            WHEN d < 45 THEN 30
+            WHEN d < 60 THEN 45
+            WHEN d < 75 THEN 60
+            ELSE 75
+          END AS bucket_start,
+          CASE WHEN is_won THEN 'Won' ELSE 'Lost' END AS outcome
+        FROM (
+          SELECT
+            date_diff('day', created_at, CAST(close_at AS DATE)) AS d,
+            is_won
+          FROM main.opportunities
+          WHERE is_closed
+            AND {{ filter_date_range('close_at', date_range) }}
+            AND {{ filter('lead_source', lead_source) }}
+        )
+      )
+      GROUP BY bucket, bucket_start, outcome
+      ORDER BY bucket_start, outcome
+
+  avg_days_by_source:
+    sql: |
+      SELECT
+        lead_source,
+        AGG(avg_days) AS avg_days
+      FROM main.opportunities
+      WHERE
+        is_closed AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
+      GROUP BY
+        lead_source
+      ORDER BY
+        avg_days DESC
+
+  avg_days_by_outcome:
+    sql: |
+      SELECT
+        CASE WHEN is_won THEN 'Won' ELSE 'Lost' END AS outcome,
+        AGG(avg_days) AS avg_days
+      FROM main.opportunities
+      WHERE
+        is_closed AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
+      GROUP BY
+        outcome
+      ORDER BY
+        outcome
+
+  slowest_deals:
+    sql: |
+      SELECT
+        name,
+        lead_source,
+        amount,
+        CASE WHEN is_won THEN 'Won' ELSE 'Lost' END AS outcome,
+        date_diff('day', created_at, CAST(close_at AS DATE)) AS days_to_close
+      FROM main.opportunities
+      WHERE is_closed
+        AND {{ filter_date_range('close_at', date_range) }}
+        AND {{ filter('lead_source', lead_source) }}
+      ORDER BY days_to_close DESC, name
+      LIMIT 8
+
+charts:
+  avg_days_kpi:
+    label: Avg Days to Close
+    query: kpis
+    type: kpi
+    value: avg_days
+    style:
+      value:
+        format: ",.1f"
+
+  median_days_kpi:
+    label: Median Days to Close
+    query: kpis
+    type: kpi
+    value: median_days
+    style:
+      value:
+        format: ",.0f"
+
+  fastest_days_kpi:
+    label: Fastest Close
+    query: kpis
+    type: kpi
+    value: fastest_days
+    style:
+      value:
+        format: ",.0f"
+
+  slowest_days_kpi:
+    label: Slowest Close
+    query: kpis
+    type: kpi
+    value: slowest_days
+    style:
+      value:
+        format: ",.0f"
+
+  days_to_close_dist:
+    title: Time to Close, Won vs Lost
+    notes: Closed deals bucketed by days from creation to close date.
+    query: days_to_close_dist
+    type: bar
+    x: bucket
+    y: deal_count
+    color: outcome
+    style:
+      orientation: vertical
+    x_label: Days to Close
+    y_label: Deals Closed
+
+  avg_days_by_source:
+    title: Avg Days to Close by Lead Source
+    query: avg_days_by_source
+    type: bar
+    x: lead_source
+    y: avg_days
+
+  avg_days_by_outcome:
+    title: Avg Days by Outcome
+    query: avg_days_by_outcome
+    type: bar
+    x: outcome
+    y: avg_days
+    style:
+      orientation: vertical
+    x_label: Outcome
+    y_label: Avg Days
+
+  velocity_callout:
+    type: callout
+    message: "Cycle length predicts the outcome here: won deals close fast, while lost deals drag on far longer
+      before dying at trial expiry. A deal that stalls is a deal that's slipping away."
+
+  slowest_deals_table:
+    title: Slowest-Closing Deals
+    query: slowest_deals
+    type: table
+    style:
+      columns:
+        name:
+          label: Deal
+        lead_source:
+          label: Source
+        amount:
+          format: currency_whole
+          align: right
+        days_to_close:
+          label: Days
+          align: right
+
+
+rows:
+- height: 120
+  cols:
+  - avg_days_kpi
+  - median_days_kpi
+  - fastest_days_kpi
+  - slowest_days_kpi
+
+- height: 340
+  cols:
+  - width: "62%"
+    rows: [days_to_close_dist]
+  - rows: [avg_days_by_outcome, velocity_callout]
+
+- cols: [avg_days_by_source]
+
+- cols: [slowest_deals_table]

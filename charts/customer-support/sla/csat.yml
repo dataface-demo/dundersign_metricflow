@@ -1,0 +1,196 @@
+title: Customer Satisfaction (CSAT)
+notes: Satisfaction survey trend and channel breakdown for Dundersign support
+
+variables:
+  date_range:
+    input: daterange
+
+  # Clicking a channel or score cell in the table below filters the board.
+  via_channel:
+    label: Channel
+    input: multiselect
+    options:
+      static: [api, chat, email, web]
+
+  score:
+    input: multiselect
+    options:
+      static: [good, bad]
+
+queries:
+  kpis:
+    notes: The response rate is ratings over solved tickets an agent worked; tickets nobody was assigned to
+      were closed by automation and are never surveyed.
+    sql: |
+      WITH surveyed AS (
+        SELECT
+          AGG(ticket_count) AS solved_tickets
+        FROM main.tickets
+        WHERE
+          status = 'solved' AND NOT NULLIF(assignee_id, '') IS NULL
+      )
+      SELECT
+        (
+          SELECT
+            solved_tickets
+          FROM surveyed
+        ) AS solved_tickets,
+        COUNT(*) AS total_ratings,
+        ROUND(1.0 * COUNT(*) / (
+          SELECT
+            solved_tickets
+          FROM surveyed
+        ), 3) AS response_rate_pct,
+        ROUND(1.0 * COUNT(CASE WHEN score = 'good' THEN 1 END) / NULLIF(COUNT(*), 0), 3) AS overall_pct_good
+      FROM main.satisfaction_ratings AS sr
+      JOIN main.tickets AS t
+        ON t.id = sr.ticket_id
+
+  quarterly_csat:
+    sql: |
+      SELECT
+        date_trunc('quarter', sr.created_at) AS quarter_start,
+        COUNT(*) AS ratings,
+        ROUND(1.0 * COUNT(CASE WHEN sr.score = 'good' THEN 1 END) / COUNT(*), 3) AS pct_good
+      FROM main.satisfaction_ratings sr
+      JOIN main.tickets t ON t.id = sr.ticket_id
+      WHERE {{ filter_date_range('sr.created_at', date_range) }}
+        AND {{ filter('t.via_channel', via_channel) }}
+        AND {{ filter('sr.score', score) }}
+      GROUP BY 1
+      ORDER BY 1
+
+  quarterly_volume:
+    sql: |
+      SELECT
+        date_trunc('quarter', sr.created_at) AS quarter_start,
+        COUNT(*) AS ratings
+      FROM main.satisfaction_ratings sr
+      JOIN main.tickets t ON t.id = sr.ticket_id
+      WHERE {{ filter_date_range('sr.created_at', date_range) }}
+        AND {{ filter('t.via_channel', via_channel) }}
+        AND {{ filter('sr.score', score) }}
+      GROUP BY 1
+      ORDER BY 1
+
+  channel_breakdown:
+    sql: |
+      SELECT
+        t.via_channel,
+        sr.score,
+        COUNT(*) AS ratings
+      FROM main.satisfaction_ratings sr
+      JOIN main.tickets t ON t.id = sr.ticket_id
+      WHERE {{ filter_date_range('sr.created_at', date_range) }}
+        AND {{ filter('t.via_channel', via_channel) }}
+        AND {{ filter('sr.score', score) }}
+      GROUP BY 1, 2
+      ORDER BY 1, 2
+
+  rating_detail:
+    sql: |
+      SELECT
+        sr.ticket_id,
+        t.subject,
+        t.via_channel,
+        sr.score,
+        sr.comment,
+        date(sr.created_at) AS rated_date
+      FROM main.satisfaction_ratings sr
+      JOIN main.tickets t ON t.id = sr.ticket_id
+      WHERE {{ filter_date_range('sr.created_at', date_range) }}
+        AND {{ filter('t.via_channel', via_channel) }}
+        AND {{ filter('sr.score', score) }}
+      ORDER BY sr.created_at DESC
+      LIMIT 10
+
+charts:
+  solved_tickets_kpi:
+    label: Solved tickets
+    query: kpis
+    type: kpi
+    value: solved_tickets
+
+  total_ratings_kpi:
+    label: CSAT responses
+    query: kpis
+    type: kpi
+    value: total_ratings
+
+  response_rate_kpi:
+    label: Response rate
+    query: kpis
+    type: kpi
+    value: response_rate_pct
+    style:
+      value:
+        format: percent_whole
+
+  overall_pct_good_kpi:
+    label: Overall % good
+    query: kpis
+    type: kpi
+    value: overall_pct_good
+    style:
+      value:
+        format: percent_whole
+
+  quarterly_csat_trend:
+    title: "% Good Ratings by Quarter"
+    query: quarterly_csat
+    type: line
+    x: quarter_start
+    y: pct_good
+    style:
+      axis_y:
+        labels:
+          format: percent_whole
+
+  quarterly_volume_bar:
+    title: Ratings submitted by quarter
+    query: quarterly_volume
+    type: bar
+    x: quarter_start
+    y: ratings
+
+  channel_breakdown_bar:
+    title: Ratings by channel
+    query: channel_breakdown
+    type: bar
+    x: via_channel
+    y: ratings
+    color: score
+
+  rating_detail_table:
+    title: Recent CSAT responses
+    query: rating_detail
+    type: table
+    link: /customer-support/tickets/detail?id={{ ticket_id }}
+
+rows:
+- height: 260
+  cols: [quarterly_csat_trend]
+
+- height: 220
+  cols:
+  - quarterly_volume_bar
+  - channel_breakdown_bar
+
+- cols:
+  - width: "48%"
+    text: |
+      **{{ queries.kpis.one.response_rate_pct | format('.0%') }}** of solved tickets carry a CSAT
+      response (**{{ queries.kpis.one.total_ratings | format(',') }}** ratings), and
+      **{{ queries.kpis.one.overall_pct_good | format('.0%') }}** of them are good. That is enough
+      volume for the quarterly and per-channel splits to be worth reading, though a slice with
+      few ratings still moves a lot on a handful of responses. Surveys only reach tickets an agent
+      solved, so ratings begin after the desk's first agent and the earliest quarter is partial; the latest quarter is still open too.
+      The channel bars stack good against bad so the mix is visible, and the table lists the
+      latest responses with their comments.
+  - width: "52%"
+    rows:
+    - cols: [overall_pct_good_kpi, solved_tickets_kpi]
+    - cols: [total_ratings_kpi, response_rate_kpi]
+
+- cols:
+  - rating_detail_table

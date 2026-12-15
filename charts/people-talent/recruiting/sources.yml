@@ -1,0 +1,208 @@
+theme: paper
+title: Which Hiring Sources Actually Work
+notes: Candidate volume by source, and how well each source converts to an offer and a hire.
+
+variables:
+  date_range:
+    input: daterange
+
+  # Clicking a Source cell in the detail table filters the whole board.
+  source:
+    input: multiselect
+    options:
+      static: [Company Website, Employee Referral, Indeed, LinkedIn, Recruiter Outreach]
+
+queries:
+  by_source_metrics:
+    sql: |
+      WITH offers AS (
+        SELECT DISTINCT h.application_id
+        FROM main.application_stages h
+        JOIN main.job_stages js ON h.new_stage_id = js.id
+        WHERE js.name = 'Offer'
+      )
+      SELECT
+        s.name AS source,
+        COUNT(DISTINCT a.id) AS applications,
+        ROUND(1.0 * COUNT(DISTINCT o.application_id) / NULLIF(COUNT(DISTINCT a.id), 0), 4) AS offer_rate,
+        ROUND(1.0 * COUNT(DISTINCT a.id) FILTER (WHERE a.status = 'hired') / NULLIF(COUNT(DISTINCT a.id), 0), 4) AS hire_rate,
+        ROUND(1.0 * COUNT(DISTINCT a.id) FILTER (WHERE a.status = 'hired') / NULLIF(COUNT(DISTINCT o.application_id), 0), 4) AS offer_to_hire_rate
+      FROM main.applications a
+      JOIN main.recruiting_sources s ON a.source_id = s.id
+      LEFT JOIN offers o ON o.application_id = a.id
+      WHERE {{ filter_date_range('a.applied_at', date_range) }}
+        AND {{ filter('s.name', source) }}
+      GROUP BY 1
+      ORDER BY applications DESC
+
+  by_source_table:
+    sql: |
+      WITH offers AS (
+        SELECT DISTINCT h.application_id
+        FROM main.application_stages h
+        JOIN main.job_stages js ON h.new_stage_id = js.id
+        WHERE js.name = 'Offer'
+      )
+      SELECT
+        s.name AS source,
+        COUNT(DISTINCT a.id) AS applications,
+        COUNT(DISTINCT o.application_id) AS offers_extended,
+        1.0 * COUNT(DISTINCT o.application_id) / NULLIF(COUNT(DISTINCT a.id), 0) AS offer_rate,
+        COUNT(DISTINCT a.id) FILTER (WHERE a.status = 'hired') AS hires,
+        1.0 * COUNT(DISTINCT a.id) FILTER (WHERE a.status = 'hired') / NULLIF(COUNT(DISTINCT a.id), 0) AS hire_rate,
+        1.0 * COUNT(DISTINCT a.id) FILTER (WHERE a.status = 'hired') / NULLIF(COUNT(DISTINCT o.application_id), 0) AS offer_to_hire_rate
+      FROM main.applications a
+      JOIN main.recruiting_sources s ON a.source_id = s.id
+      LEFT JOIN offers o ON o.application_id = a.id
+      WHERE {{ filter_date_range('a.applied_at', date_range) }}
+        AND {{ filter('s.name', source) }}
+      GROUP BY 1
+      ORDER BY applications DESC
+
+charts:
+  applications_by_source_chart:
+    title: Applications by Source
+    query: by_source_metrics
+    type: bar
+    x: source
+    y: applications
+
+  conversion_scatter:
+    title: Offer Rate vs. Hire Rate by Source
+    query: by_source_metrics
+    type: scatter
+    x: offer_rate
+    y: hire_rate
+    color: source
+    style:
+      axis_x:
+        labels:
+          format: percent
+      axis_y:
+        labels:
+          format: percent
+
+  offer_to_hire_chart:
+    title: Hire Rate Once an Offer Is Extended
+    query: by_source_metrics
+    type: bar
+    x: source
+    y: offer_to_hire_rate
+    style:
+      axis_y:
+        labels:
+          format: percent
+
+  source_table:
+    title: Source Detail
+    query: by_source_table
+    type: table
+    style:
+      columns:
+        applications:
+          align: right
+        offers_extended:
+          label: Offers
+          align: right
+        offer_rate:
+          label: Offer Rate
+          align: right
+          format: percent
+        hires:
+          align: right
+        hire_rate:
+          label: Hire Rate
+          align: right
+          format: percent
+        offer_to_hire_rate:
+          label: Offer to Hire
+          align: right
+          format: percent
+      pagination:
+        page_rows: 5
+
+rows:
+  # Lead: the board's framing intro folded together with the first section
+  # ("Where Candidates Come From"), which has no chart of its own before
+  # applications_by_source_chart, so intro + section prose share one column.
+- height: 260
+  cols:
+  - width: "48%"
+    title: Where Candidates Come From
+    text: |
+      Dundersign sources candidates through five channels: recruiter outreach, job
+      boards, an employee referral program, the careers page, and LinkedIn. Getting
+      more applications into the top of the funnel is one thing; getting those
+      applications to a signed offer is another. This report looks at both: how
+      much volume each source brings in, and how well that volume actually
+      converts into offers and hires.
+
+      The five channels land within a fairly narrow band of each other by
+      volume; see the chart alongside for the current order. One honest note
+      on this dataset: every candidate here has exactly one application, so
+      "applications" and "unique candidates" are the same number per source:
+      there's no repeat-applicant tracking to show whether any candidate
+      applied through more than one channel.
+  - width: "52%"
+    rows: [applications_by_source_chart]
+
+  # Getting to an Offer: prose runs both before and after the scatter, so
+  # both paragraphs share the text column beside it.
+- height: 300
+  cols:
+  - width: "48%"
+    title: Getting to an Offer
+    text: |
+      Volume alone doesn't say much about quality. Only a modest share of
+      applications across all five sources reached an offer, and a smaller
+      share still turned into a hire. Plotting each source's offer rate
+      against its hire rate separates the sources that convert well from
+      the ones that mostly just generate traffic.
+
+      The sources furthest toward the top right convert best on both
+      measures; the ones at the opposite corner generate volume that mostly
+      stalls before an offer. Volume rank and conversion rank do not track
+      each other here: a channel can lead on applications and still sit
+      mid-pack on hire rate, which is the whole reason for plotting the two
+      against each other rather than ranking by volume alone.
+  - width: "52%"
+    rows: [conversion_scatter]
+
+  # Closing the Offer: same before/after prose shape, paired with the bar.
+- height: 280
+  cols:
+  - width: "48%"
+    title: Closing the Offer
+    text: |
+      One more cut worth watching: once a candidate reaches the offer stage, how
+      often does that offer actually turn into a hire?
+
+      Most sources cluster around a coin flip at this stage (a candidate who
+      reaches an offer is roughly as likely to be hired as not); only Company
+      Website pulls clearly ahead, closing about seven in ten of its offers.
+      The bar alongside shows the order.
+  - width: "52%"
+    rows: [offer_to_hire_chart]
+
+  # Source Detail + What to Watch: the closing caveat is directly about the
+  # small denominators in this table, so it shares the column beside it
+  # rather than running full-width with nothing next to it.
+- height: 280
+  cols:
+  - width: "38%"
+    title: Source Detail
+    text: |
+      The full breakdown, source by source:
+
+      **What to Watch**
+
+      These rates sit on small denominators: the number of offers per source
+      varies widely, so a swing of one or two accepted offers moves the smaller
+      sources' rates by several percentage points. Read the offer counts in the
+      table before trusting any rate: the channel with the most offers has the
+      steadiest footing, and the one with the fewest deserves the most
+      skepticism until more requisitions run through the funnel. Before
+      shifting recruiting spend toward any channel, the next step is watching
+      whether these patterns hold.
+  - width: "62%"
+    rows: [source_table]

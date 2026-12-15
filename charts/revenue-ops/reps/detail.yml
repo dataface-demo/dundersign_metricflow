@@ -1,0 +1,196 @@
+title: Rep 360
+notes: "One sales rep, every angle: closed deals, win rate, won revenue, pipeline, monthly trend, and recent activity."
+
+# Single-rep detail board. `rep` is the rep's owner_name, passed in by links from
+# the rep leaderboard. When absent, the board resolves to the top rep by won revenue
+# so it always renders standalone.
+variables:
+  rep:
+    visible: false
+    default: ""
+
+queries:
+  rep_kpis:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ rep }}', '') IS NOT NULL THEN '{{ rep }}'
+          ELSE (SELECT owner_name FROM main.opportunities
+                WHERE is_won GROUP BY owner_name ORDER BY SUM(amount) DESC LIMIT 1)
+        END AS rep
+      )
+      SELECT
+        resolved.rep                                                                AS rep_name,
+        COUNT(*) FILTER (WHERE o.is_closed)                                        AS closed_deals,
+        ROUND(1.0 * COUNT(*) FILTER (WHERE o.is_won)
+              / NULLIF(COUNT(*) FILTER (WHERE o.is_closed), 0), 4)                 AS win_rate,
+        COALESCE(SUM(o.amount) FILTER (WHERE o.is_won), 0)                         AS won_revenue,
+        COALESCE(SUM(o.amount) FILTER (WHERE NOT o.is_closed), 0)                  AS open_pipeline
+      FROM main.opportunities o, resolved
+      WHERE o.owner_name = resolved.rep
+      GROUP BY resolved.rep
+
+  monthly_revenue:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ rep }}', '') IS NOT NULL THEN '{{ rep }}'
+          ELSE (SELECT owner_name FROM main.opportunities
+                WHERE is_won GROUP BY owner_name ORDER BY SUM(amount) DESC LIMIT 1)
+        END AS rep
+      )
+      SELECT
+        date_trunc('month', o.close_at)                        AS month,
+        COALESCE(SUM(o.amount) FILTER (WHERE o.is_won), 0)     AS won_revenue
+      FROM main.opportunities o, resolved
+      WHERE o.owner_name = resolved.rep
+      GROUP BY month
+      ORDER BY month
+
+  lead_source_revenue:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ rep }}', '') IS NOT NULL THEN '{{ rep }}'
+          ELSE (SELECT owner_name FROM main.opportunities
+                WHERE is_won GROUP BY owner_name ORDER BY SUM(amount) DESC LIMIT 1)
+        END AS rep
+      )
+      SELECT
+        o.lead_source,
+        COALESCE(SUM(o.amount) FILTER (WHERE o.is_won), 0)     AS won_revenue
+      FROM main.opportunities o, resolved
+      WHERE o.owner_name = resolved.rep
+      GROUP BY o.lead_source
+      ORDER BY won_revenue DESC
+
+  recent_deals:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ rep }}', '') IS NOT NULL THEN '{{ rep }}'
+          ELSE (SELECT owner_name FROM main.opportunities
+                WHERE is_won GROUP BY owner_name ORDER BY SUM(amount) DESC LIMIT 1)
+        END AS rep
+      )
+      SELECT
+        o.name        AS deal_name,
+        a.name        AS account_name,
+        o.stage_name,
+        CASE WHEN o.is_won THEN 'Won' WHEN o.is_closed THEN 'Lost' ELSE 'Open' END AS outcome,
+        o.amount,
+        o.close_at
+      FROM main.opportunities o
+      LEFT JOIN main.accounts a ON a.id = o.account_id, resolved
+      WHERE o.owner_name = resolved.rep
+      ORDER BY o.close_at DESC NULLS LAST
+      LIMIT 20
+
+charts:
+  rep_name_kpi:
+    label: Rep
+    query: rep_kpis
+    type: kpi
+    value: rep_name
+
+  closed_deals_kpi:
+    label: Closed Deals
+    query: rep_kpis
+    type: kpi
+    value: closed_deals
+    style:
+      value:
+        format: integer
+
+  win_rate_kpi:
+    label: Win Rate
+    query: rep_kpis
+    type: kpi
+    value: win_rate
+    style:
+      value:
+        format: percent
+
+  won_revenue_kpi:
+    label: Won Revenue
+    query: rep_kpis
+    type: kpi
+    value: won_revenue
+    style:
+      value:
+        format: currency_whole
+
+  open_pipeline_kpi:
+    label: Open Pipeline
+    query: rep_kpis
+    type: kpi
+    value: open_pipeline
+    style:
+      value:
+        format: currency_whole
+
+  monthly_revenue:
+    title: Won Revenue by Month
+    query: monthly_revenue
+    type: line
+    x: month
+    y: won_revenue
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+  lead_source_revenue:
+    title: Won Revenue by Lead Source
+    query: lead_source_revenue
+    type: bar
+    x: lead_source
+    y: won_revenue
+    sort:
+      by: won_revenue
+      order: desc
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+  recent_deals:
+    title: Recent Deals
+    query: recent_deals
+    type: table
+    # Each row is a deal, not an account, so the account drill lives on the
+    # Account column rather than the whole row.
+    style:
+      columns:
+        deal_name:
+          label: Deal
+        account_name:
+          label: Account
+          link: /revenue-ops/accounts/detail?account={{ account_name }}
+        stage_name:
+          label: Stage
+        outcome: {}
+        amount:
+          format: currency_whole
+          align: right
+        close_at:
+          label: Close Date
+
+rows:
+- text: |
+    [Revenue Ops](/revenue-ops/reps/rep-leaderboard)  ·  **Rep 360**
+
+- height: 110
+  cols:
+  - rep_name_kpi
+  - closed_deals_kpi
+  - win_rate_kpi
+  - won_revenue_kpi
+  - open_pipeline_kpi
+
+- height: 320
+  cols:
+  - rows: [monthly_revenue]
+  - rows: [lead_source_revenue]
+
+- cols: [recent_deals]

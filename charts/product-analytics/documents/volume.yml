@@ -1,0 +1,271 @@
+title: Document Volume & Lifecycle
+notes: Document creation trends, completion pace, page-count mix, and top company volume across the platform.
+
+
+variables:
+  date_range:
+    input: daterange
+  status:
+    input: multiselect
+    options:
+      static: [completed, sent]
+
+queries:
+  kpis:
+    sql: |
+      SELECT
+        AGG(total_documents) AS total_documents,
+        AGG(completed) AS completed_documents,
+        AGG(completion_rate) AS completion_rate,
+        AGG(avg_pages_metric) AS avg_pages
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }} AND {{ filter('status', status) }}
+
+  docs_by_month:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', created_at) AS month_start,
+        AGG(total_documents) AS documents_created
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }}
+      GROUP BY
+        month_start
+      ORDER BY
+        month_start
+
+  avg_pages_by_month:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', created_at) AS month_start,
+        AGG(avg_pages_metric) AS avg_pages
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }}
+      GROUP BY
+        month_start
+      ORDER BY
+        month_start
+
+  completion_rate_by_month:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', created_at) AS month_start,
+        AGG(completion_rate_metric) AS completed_of_total
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }} AND {{ filter('status', status) }}
+      GROUP BY
+        month_start
+      ORDER BY
+        month_start
+
+  status_mix:
+    sql: |
+      SELECT
+        status,
+        AGG(total_documents) AS document_count
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }} AND {{ filter('status', status) }}
+      GROUP BY
+        status
+      ORDER BY
+        document_count DESC
+
+  status_by_month:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', created_at) AS month_start,
+        status,
+        AGG(total_documents) AS document_count
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }} AND {{ filter('status', status) }}
+      GROUP BY
+        month_start,
+        status
+      ORDER BY
+        month_start,
+        status
+
+  page_count_dist:
+    sql: |
+      SELECT
+        CAST(page_count AS TEXT) AS pages,
+        AGG(total_documents) AS document_count
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }}
+      GROUP BY
+        page_count
+      ORDER BY
+        page_count
+
+  top_companies_detail:
+    sql: |
+      SELECT
+        u.company_name,
+        COUNT(d.id) AS document_count,
+        COUNT(*) FILTER (WHERE d.status = 'completed') AS completed_count,
+        1.0 * COUNT(*) FILTER (WHERE d.status = 'completed') / NULLIF(COUNT(d.id), 0) AS completion_rate,
+        ROUND(AVG(d.page_count), 1) AS avg_pages
+      FROM main.documents d
+      JOIN main.users u ON d.owner_user_id = u.id
+      WHERE u.company_name <> 'Unknown'
+        AND {{ filter_date_range('d.created_at', date_range) }}
+        AND {{ filter('d.status', status) }}
+      GROUP BY u.company_name
+      ORDER BY document_count DESC
+      LIMIT 12
+
+charts:
+  total_documents_kpi:
+    label: Documents Created
+    query: kpis
+    type: kpi
+    value: total_documents
+
+  completed_documents_kpi:
+    label: Completed
+    query: kpis
+    type: kpi
+    value: completed_documents
+
+  completion_rate_kpi:
+    label: Completion Rate
+    query: kpis
+    type: kpi
+    value: completion_rate
+    style:
+      value:
+        format: percent
+
+  avg_pages_kpi:
+    label: Avg Pages
+    query: kpis
+    type: kpi
+    value: avg_pages
+
+  docs_by_month_area:
+    title: Documents Created by Month
+    query: docs_by_month
+    type: area
+    x: month_start
+    y: documents_created
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  avg_pages_line:
+    title: Avg Pages per Document by Month
+    query: avg_pages_by_month
+    type: line
+    x: month_start
+    y: avg_pages
+
+  completion_rate_line:
+    title: Completion Rate by Month
+    query: completion_rate_by_month
+    type: line
+    x: month_start
+    y: completed_of_total
+    style:
+      axis_y:
+        labels:
+          format: percent
+
+  status_mix_donut:
+    title: Document Status Mix
+    query: status_mix
+    type: donut
+    theta: document_count
+    color: status
+    total:
+      label: Documents
+
+  status_by_month_bar:
+    title: Created vs. Completed by Month
+    query: status_by_month
+    type: bar
+    x: month_start
+    y: document_count
+    color: status
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  page_count_dist_bar:
+    title: Documents by Page Count
+    query: page_count_dist
+    type: bar
+    x: pages
+    y: document_count
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  top_companies_table:
+    title: Top Companies by Document Volume
+    query: top_companies_detail
+    type: table
+    link: /revenue-ops/accounts/detail?account={{ company_name }}
+    style:
+      columns:
+        company_name:
+          label: Company
+        document_count:
+          label: Documents
+          align: right
+        completed_count:
+          label: Completed
+          align: right
+        completion_rate:
+          label: Completion Rate
+          format: percent
+          align: right
+        avg_pages:
+          label: Avg Pages
+          format: ".1f"
+          align: right
+
+rows:
+  # Hero-first: the volume trend leads full-width with nothing above it.
+  # KPIs and the two supporting lines are demoted below the hero.
+- height: 300
+  cols: [docs_by_month_area]
+
+- height: 110
+  cols:
+  - total_documents_kpi
+  - completed_documents_kpi
+  - completion_rate_kpi
+  - avg_pages_kpi
+
+- cols: [avg_pages_line, completion_rate_line]
+
+- cols:
+  - width: "45%"
+    text: |
+      Document volume has grown from a trickle in fall 2025 to a steady
+      cadence of thousands per month, with roughly half of documents
+      created to date reaching completed status. Average length has held
+      remarkably flat across complete months, and the completion rate has
+      been just as stable month over month rather than drifting with
+      volume. Both lines above run edge to edge, so read their end points
+      with care: the opening month is a part-month stub of a couple of
+      hundred documents,
+      and the most recent month is still open, so its documents have not
+      had time to be signed yet, hence the visible drop at the very end.
+  - width: "55%"
+    rows: [status_mix_donut]
+
+  # Below the fold: a 2-across supporting band (status over time and
+  # page-count mix), then the full-width company detail table.
+- cols: [status_by_month_bar, page_count_dist_bar]
+
+- cols: [top_companies_table]
