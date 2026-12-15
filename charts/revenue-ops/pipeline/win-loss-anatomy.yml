@@ -1,0 +1,269 @@
+title: Win/Loss Anatomy
+notes: "What separates a closed-won deal from a closed-lost one: read at the account level."
+
+
+variables:
+  date_range:
+    input: daterange
+  lead_source:
+    input: multiselect
+    options:
+      query: lead_source_options
+      column: lead_source
+
+queries:
+  lead_source_options:
+    sql: |
+      SELECT DISTINCT lead_source
+      FROM main.opportunities
+      ORDER BY 1
+
+  kpis:
+    sql: |
+      SELECT
+        AGG(total_cnt) AS closed_deals,
+        AGG(win_rate) AS win_rate,
+        AGG(won_revenue_metric) AS won_revenue,
+        AGG(avg_lost_amount) AS avg_lost_amount
+      FROM main.opportunities
+      WHERE
+        is_closed = TRUE AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
+
+  account_scatter:
+    sql: |
+      SELECT
+        a.name AS account_name,
+        COUNT(*) AS closed_deals,
+        ROUND(1.0 * COUNT(*) FILTER (WHERE o.is_won) / NULLIF(COUNT(*), 0), 4) AS win_rate,
+        COALESCE(SUM(o.amount) FILTER (WHERE o.is_won), 0) AS won_amount,
+        CASE
+          WHEN 1.0 * COUNT(*) FILTER (WHERE o.is_won) / NULLIF(COUNT(*), 0) >= 0.55 THEN 'Above 55%'
+          WHEN 1.0 * COUNT(*) FILTER (WHERE o.is_won) / NULLIF(COUNT(*), 0) >= 0.45 THEN 'At company avg'
+          ELSE 'Below avg'
+        END AS win_tier
+      FROM main.opportunities o
+      JOIN main.accounts a ON o.account_id = a.id
+      WHERE o.is_closed = true
+        AND {{ filter_date_range('o.close_at', date_range) }}
+        AND {{ filter('o.lead_source', lead_source) }}
+      GROUP BY a.name
+      HAVING COUNT(*) >= 10
+      ORDER BY win_rate DESC
+
+  outcome_split:
+    sql: |
+      SELECT
+        CASE WHEN is_won THEN 'Won' ELSE 'Lost' END AS outcome,
+        AGG(total_cnt) AS deal_count
+      FROM main.opportunities
+      WHERE
+        is_closed = TRUE AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
+      GROUP BY
+        outcome
+
+  win_rate_by_source:
+    sql: |
+      SELECT
+        lead_source,
+        AGG(win_rate) AS win_rate
+      FROM main.opportunities
+      WHERE
+        is_closed = TRUE AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
+      GROUP BY
+        lead_source
+      ORDER BY
+        win_rate DESC
+
+  account_scorecard:
+    sql: |
+      SELECT
+        a.name AS account_name,
+        COUNT(*) AS closed_deals,
+        COUNT(*) FILTER (WHERE o.is_won) AS won_deals,
+        ROUND(1.0 * COUNT(*) FILTER (WHERE o.is_won) / NULLIF(COUNT(*), 0), 4) AS win_rate,
+        COALESCE(SUM(o.amount) FILTER (WHERE o.is_won), 0) AS won_amount
+      FROM main.opportunities o
+      JOIN main.accounts a ON o.account_id = a.id
+      WHERE o.is_closed = true
+        AND {{ filter_date_range('o.close_at', date_range) }}
+        AND {{ filter('o.lead_source', lead_source) }}
+      GROUP BY a.name
+      HAVING COUNT(*) >= 10
+      ORDER BY win_rate DESC
+
+  notable_deals:
+    sql: |
+      SELECT
+        o.name AS deal_name,
+        a.name AS account_name,
+        o.lead_source,
+        CASE WHEN o.is_won THEN 'Won' ELSE 'Lost' END AS outcome,
+        o.amount,
+        CAST(o.close_at AS DATE) AS close_at
+      FROM main.opportunities o
+      JOIN main.accounts a ON o.account_id = a.id
+      WHERE o.is_closed = true
+        AND {{ filter_date_range('o.close_at', date_range) }}
+        AND {{ filter('o.lead_source', lead_source) }}
+      ORDER BY o.close_at DESC
+      LIMIT 12
+
+charts:
+  closed_deals_kpi:
+    label: Closed Deals
+    query: kpis
+    type: kpi
+    value: closed_deals
+    style:
+      value:
+        format: integer
+
+  win_rate_kpi:
+    label: Win Rate
+    query: kpis
+    type: kpi
+    value: win_rate
+    style:
+      value:
+        format: percent
+
+  won_revenue_kpi:
+    label: Won Revenue
+    query: kpis
+    type: kpi
+    value: won_revenue
+    style:
+      value:
+        format: currency_whole
+
+  avg_lost_amount_kpi:
+    label: Avg. Lost Deal Size
+    query: kpis
+    type: kpi
+    value: avg_lost_amount
+    style:
+      value:
+        format: currency_whole
+
+  account_scatter:
+    title: Win Rate vs. Deal Volume, by Account
+    notes: Each dot is a major account (10+ closed deals), placed by how many deals it closed and how often it
+      won; bubble size is total won revenue.
+    query: account_scatter
+    type: scatter
+    x: closed_deals
+    y: win_rate
+    color: win_tier
+    size: won_amount
+    x_label: Closed Deals
+    y_label: Win Rate
+    link: /revenue-ops/accounts/detail?account={{ account_name }}
+    height: 360
+    style:
+      axis_y:
+        labels:
+          format: percent
+
+  outcome_split:
+    title: Won vs. Lost
+    query: outcome_split
+    type: donut
+    theta: deal_count
+    color: outcome
+
+  win_rate_by_source:
+    title: Win Rate by Lead Source
+    query: win_rate_by_source
+    type: bar
+    x: lead_source
+    y: win_rate
+    sort:
+      by: win_rate
+      order: desc
+    style:
+      axis_y:
+        labels:
+          format: percent
+
+  lost_deal_callout:
+    type: callout
+    message: "Deal size is not the lever here: won and lost deals come in the same two contract sizes, so no account
+      is losing on price. Winning is about which accounts you're in, not how big the deal is. The scatter above
+      places each major account by how often it wins once a deal is open."
+    style:
+      tone: warning
+
+  account_scorecard:
+    title: "Account Scorecard: Major Accounts"
+    query: account_scorecard
+    type: table
+    link: /revenue-ops/accounts/detail?account={{ account_name }}
+    style:
+      columns:
+        account_name:
+          label: Account
+        closed_deals:
+          label: Closed
+          align: right
+        won_deals:
+          label: Won
+          align: right
+        win_rate:
+          label: Win Rate
+          format: percent
+          align: right
+        won_amount:
+          label: Won Revenue
+          format: currency_whole
+          align: right
+
+  notable_deals:
+    title: Recent Closed Deals
+    query: notable_deals
+    type: table
+    # Each row is a deal, not an account, so the account drill lives on the
+    # Account column only; the Source column filters by lead source (variable).
+    style:
+      columns:
+        deal_name:
+          label: Deal
+        account_name:
+          label: Account
+          link: /revenue-ops/accounts/detail?account={{ account_name }}
+        lead_source:
+          label: Source
+        outcome: {}
+        amount:
+          format: currency_whole
+          align: right
+        close_at:
+          label: Closed
+
+rows:
+- text: |
+    ## Reading the board
+    Dundersign wins close to half of the deals it works. This board asks *what*
+    actually drives that outcome, and the answer isn't deal size. Won and lost deals
+    come in the same two contract sizes; what varies is **which accounts win**. The scatter
+    grades our major accounts against the company win rate.
+
+- height: 120
+  cols:
+  - closed_deals_kpi
+  - win_rate_kpi
+  - won_revenue_kpi
+  - avg_lost_amount_kpi
+
+  # Above-the-fold hero: the per-account win-rate scatter as the wide anchor, with a
+  # stacked rail of the outcome split and the source win-rate breakdown beside it.
+- height: 360
+  cols:
+  - width: "62%"
+    rows: [account_scatter]
+  - rows: [outcome_split, win_rate_by_source]
+
+- cols: [lost_deal_callout]
+
+- cols: [account_scorecard]
+
+- cols: [notable_deals]

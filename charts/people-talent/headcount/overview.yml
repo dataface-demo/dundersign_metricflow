@@ -1,0 +1,223 @@
+title: Headcount & Growth
+notes: Org headcount trajectory, department mix, and role detail for Dunder Sign's workforce
+
+variables:
+  date_range:
+    label: Hired
+    input: daterange
+  department:
+    input: multiselect
+    options:
+      query: department_options
+      column: department
+
+queries:
+  department_options:
+    sql: |
+      SELECT DISTINCT department
+      FROM main.employees
+      ORDER BY department
+
+  kpis:
+    sql: |
+      SELECT
+        (SELECT COUNT(*) FROM main.employees) AS headcount,
+        (SELECT COUNT(DISTINCT department) FROM main.employees) AS departments,
+        (SELECT ROUND(AVG(DATE_DIFF('day', hired_at, CURRENT_DATE)) / 30.4, 1) FROM main.worker_histories) AS avg_tenure_months,
+        (SELECT COUNT(*) FROM main.job_profiles WHERE is_critical_job) AS critical_roles
+
+  headcount_by_seniority:
+    sql: |
+      WITH tiered AS (
+        SELECT
+          CASE
+            WHEN job_title LIKE 'Chief%' THEN 'C-Level'
+            WHEN job_title LIKE 'VP%' THEN 'VP'
+            WHEN job_title LIKE 'Director%' THEN 'Director'
+            WHEN job_title LIKE '%Manager%' THEN 'Manager'
+            ELSE 'IC'
+          END AS seniority,
+          CASE
+            WHEN job_title LIKE 'Chief%' THEN 1
+            WHEN job_title LIKE 'VP%' THEN 2
+            WHEN job_title LIKE 'Director%' THEN 3
+            WHEN job_title LIKE '%Manager%' THEN 4
+            ELSE 5
+          END AS tier_rank
+        FROM main.employees
+        WHERE {{ filter('department', department) }}
+      )
+      SELECT seniority, COUNT(*) AS headcount
+      FROM tiered
+      GROUP BY seniority, tier_rank
+      ORDER BY tier_rank
+
+  growth_monthly:
+    # date_range filters the DISPLAYED months in the final SELECT, not the
+    # months CTE: the running total must sum over full history so
+    # cumulative_headcount stays truthful when a window is selected (a filter
+    # inside the CTE would reset the baseline to zero at the window start).
+    sql: |
+      WITH months AS (
+        SELECT
+          DATE_TRUNC('MONTH', hired_at) AS hire_month,
+          AGG(hires) AS hires
+        FROM main.worker_histories
+        GROUP BY
+          1
+      ), cumulative AS (
+        SELECT
+          hire_month,
+          SUM(hires) OVER (ORDER BY hire_month) AS cumulative_headcount
+        FROM months
+      )
+      SELECT
+        hire_month,
+        cumulative_headcount
+      FROM cumulative
+      WHERE
+        {{ filter_date_range('hire_month', date_range) }}
+      ORDER BY
+        hire_month
+
+  headcount_by_department:
+    sql: |
+      SELECT
+        department,
+        AGG(headcount) AS headcount
+      FROM main.employees
+      WHERE
+        {{ filter('department', department) }}
+      GROUP BY
+        department
+      ORDER BY
+        headcount DESC
+
+  department_detail:
+    sql: |
+      SELECT
+        department,
+        AGG(headcount) AS headcount,
+        AGG(avg_pay) AS avg_pay,
+        AGG(total_pay) AS total_pay
+      FROM main.employees
+      WHERE
+        {{ filter('department', department) }}
+      GROUP BY
+        department
+      ORDER BY
+        headcount DESC,
+        department
+
+charts:
+  headcount_kpi:
+    label: Headcount
+    query: kpis
+    type: kpi
+    value: headcount
+    style:
+      value:
+        format: integer
+
+  departments_kpi:
+    label: Departments
+    query: kpis
+    type: kpi
+    value: departments
+    style:
+      value:
+        format: integer
+
+  avg_tenure_kpi:
+    label: Avg Tenure (months)
+    query: kpis
+    type: kpi
+    value: avg_tenure_months
+    style:
+      value:
+        format: ".1f"
+
+  critical_roles_kpi:
+    label: Critical Roles
+    query: kpis
+    type: kpi
+    value: critical_roles
+    style:
+      value:
+        format: integer
+
+  growth_area:
+    title: Cumulative Headcount Growth
+    query: growth_monthly
+    type: area
+    x: hire_month
+    y: cumulative_headcount
+
+  headcount_by_seniority:
+    title: Headcount by Seniority
+    query: headcount_by_seniority
+    type: bar
+    x: seniority
+    y: headcount
+    style:
+      orientation: vertical
+
+  headcount_by_department:
+    title: Headcount by Department
+    query: headcount_by_department
+    type: bar
+    x: department
+    y: headcount
+
+  department_detail:
+    title: Department Detail
+    query: department_detail
+    type: table
+    style:
+      columns:
+        department: {}
+        headcount:
+          align: right
+        avg_pay:
+          label: Avg Pay
+          align: right
+          format: currency_whole
+        total_pay:
+          label: Total Pay
+          align: right
+          format: currency_whole
+
+rows:
+  # Hero-first: cumulative headcount growth leads at the very top, no
+  # KPI numbers above it; seniority mix rides alongside as a rail.
+- height: 300
+  cols:
+  - width: "60%"
+    rows: [growth_area]
+  - rows: [headcount_by_seniority]
+
+- height: 90
+  cols:
+  - headcount_kpi
+  - departments_kpi
+  - avg_tenure_kpi
+  - critical_roles_kpi
+
+- height: 280
+  cols:
+  - width: "45%"
+    title: A young, still-forming org
+    text: >
+      Dunder Sign's workforce traces back to a small founding cohort hired at
+      launch, with a steady trickle of new hires added most months since: an
+      unbroken climb rather than a series of hiring pushes. Average tenure is
+      still fairly short, and there have been no departures or rehires yet, so
+      this is an honest early-stage headcount curve, not a mature attrition
+      picture. Several departments and about twenty distinct job titles already
+      exist across the org, with the go-to-market and engineering functions
+      carrying most of the headcount; see the chart alongside for the
+      current ranking.
+  - rows: [headcount_by_department]
+
+- cols:
+  - department_detail

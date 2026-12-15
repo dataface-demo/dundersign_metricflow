@@ -1,0 +1,8 @@
+source: db
+
+# Auto-link is on project-wide: row-grain, single-table tables get a free
+# drill link to their record's /data detail page, and columns that match a
+# declared board variable become filter links (?col=value re-filters the list
+# in place). Boards layer explicit entity drills and filter variables on top.
+links:
+  auto: true

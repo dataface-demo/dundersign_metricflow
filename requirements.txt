@@ -1,0 +1,2 @@
+dbt-charts==0.13.0
+metricflow-sql[yaml]==0.6.3

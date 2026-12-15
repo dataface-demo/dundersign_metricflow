@@ -1,0 +1,140 @@
+title: Accounts
+notes: "Every customer account, ranked by won revenue: the directory into the Account 360 view."
+
+# Clicking an Industry cell in the directory filters the whole list to that
+# industry; clicking an account name (or its row) drills into the Account 360.
+variables:
+  industry:
+    input: multiselect
+    options:
+      static: [Education, Finance, Healthcare, Manufacturing, Professional Services, Retail, Technology]
+
+queries:
+  kpis:
+    sql: |
+      SELECT
+        COUNT(DISTINCT a.id)                                       AS accounts,
+        COALESCE(SUM(o.amount) FILTER (WHERE o.is_won), 0)         AS won_revenue,
+        (SELECT COUNT(*) FROM main.users)                          AS users,
+        (SELECT COUNT(*) FROM main.documents)                      AS documents
+      FROM main.accounts a
+      LEFT JOIN main.opportunities o ON o.account_id = a.id
+      WHERE {{ filter('a.industry', industry) }}
+
+  won_by_account:
+    sql: |
+      SELECT
+        a.name                                             AS account_name,
+        COALESCE(SUM(o.amount) FILTER (WHERE o.is_won), 0) AS won_revenue
+      FROM main.accounts a
+      LEFT JOIN main.opportunities o ON o.account_id = a.id
+      WHERE {{ filter('a.industry', industry) }}
+      GROUP BY a.name
+      ORDER BY won_revenue DESC
+
+  directory:
+    sql: |
+      SELECT
+        a.name                                                                  AS account_name,
+        a.industry                                                              AS industry,
+        COUNT(o.id) FILTER (WHERE o.is_closed)                                  AS closed_deals,
+        ROUND(1.0 * COUNT(o.id) FILTER (WHERE o.is_won)
+              / NULLIF(COUNT(o.id) FILTER (WHERE o.is_closed), 0), 4)           AS win_rate,
+        COALESCE(SUM(o.amount) FILTER (WHERE o.is_won), 0)                      AS won_revenue,
+        (SELECT COUNT(*) FROM main.users u WHERE u.company_name = a.name)       AS users
+      FROM main.accounts a
+      LEFT JOIN main.opportunities o ON o.account_id = a.id
+      WHERE {{ filter('a.industry', industry) }}
+      GROUP BY a.name, a.industry
+      ORDER BY won_revenue DESC
+
+charts:
+  accounts_kpi:
+    label: Accounts
+    query: kpis
+    type: kpi
+    value: accounts
+    style:
+      value:
+        format: integer
+
+  won_revenue_kpi:
+    label: Won Revenue
+    query: kpis
+    type: kpi
+    value: won_revenue
+    style:
+      value:
+        format: currency_whole
+
+  users_kpi:
+    label: Users
+    query: kpis
+    type: kpi
+    value: users
+    style:
+      value:
+        format: integer
+
+  documents_kpi:
+    label: Documents
+    query: kpis
+    type: kpi
+    value: documents
+    style:
+      value:
+        format: integer
+
+  won_by_account:
+    title: Won Revenue by Account
+    query: won_by_account
+    type: bar
+    x: account_name
+    y: won_revenue
+    sort:
+      by: won_revenue
+      order: desc
+    link: /revenue-ops/accounts/detail?account={{ x }}
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+  directory:
+    title: Account Directory
+    notes: Click any account to open its Account 360.
+    query: directory
+    type: table
+    link: /revenue-ops/accounts/detail?account={{ account_name }}
+    style:
+      columns:
+        account_name:
+          label: Account
+        closed_deals:
+          label: Closed Deals
+          align: right
+        win_rate:
+          label: Win Rate
+          format: percent
+          align: right
+        won_revenue:
+          label: Won Revenue
+          format: currency_whole
+          align: right
+        users:
+          align: right
+
+rows:
+- text: |
+    [Revenue Ops](/revenue-ops/pipeline/win-loss-anatomy)  ·  **Accounts**
+
+- height: 110
+  cols:
+  - accounts_kpi
+  - won_revenue_kpi
+  - users_kpi
+  - documents_kpi
+
+- cols: [won_by_account]
+
+- cols: [directory]

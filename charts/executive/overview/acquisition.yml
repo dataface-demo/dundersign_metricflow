@@ -1,0 +1,253 @@
+title: New-User Acquisition
+notes: Signup volume, paid-vs-junk composition, and channel quality over the full data window.
+
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  kpis:
+    sql: |
+      SELECT
+        AGG(new_users_metric) AS new_users,
+        AGG(paid_signups) AS paid_signups,
+        AGG(junk_signups_metric) AS junk_signups,
+        AGG(legit_signups) AS legit_signups,
+        AGG(paid_rate) AS paid_rate,
+        AGG(junk_rate) AS junk_rate
+      FROM main_serving.daily_metrics
+      WHERE
+        date >= (
+          SELECT
+            DATE_TRUNC('MONTH', MIN(date)) + INTERVAL '1' MONTH
+          FROM main_serving.daily_metrics
+        )
+        AND date < (
+          SELECT
+            DATE_TRUNC('MONTH', MAX(date))
+          FROM main_serving.daily_metrics
+        )
+        AND {{ filter_date_range('date', date_range) }}
+
+  monthly:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        AGG(new_users_metric) AS new_users
+      FROM main_serving.daily_metrics
+      WHERE
+        date >= (
+          SELECT
+            DATE_TRUNC('MONTH', MIN(date)) + INTERVAL '1' MONTH
+          FROM main_serving.daily_metrics
+        )
+        AND date < (
+          SELECT
+            DATE_TRUNC('MONTH', MAX(date))
+          FROM main_serving.daily_metrics
+        )
+        AND {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  rate_trend:
+    sql: |
+      WITH monthly AS (
+        SELECT
+          DATE_TRUNC('MONTH', date) AS month,
+          AGG(new_users_metric) AS new_users,
+          AGG(paid_signups) AS paid_signups,
+          AGG(junk_signups_metric) AS junk_signups
+        FROM main_serving.daily_metrics
+        WHERE
+          date >= (
+            SELECT
+              DATE_TRUNC('MONTH', MIN(date)) + INTERVAL '1' MONTH
+            FROM main_serving.daily_metrics
+          )
+          AND date < (
+            SELECT
+              DATE_TRUNC('MONTH', MAX(date))
+            FROM main_serving.daily_metrics
+          )
+          AND {{ filter_date_range('date', date_range) }}
+        GROUP BY
+          1
+      )
+      SELECT
+        month,
+        'Paid Rate' AS metric,
+        CAST(paid_signups AS DOUBLE) / NULLIF(new_users, 0) AS rate
+      FROM monthly
+      UNION ALL
+      SELECT
+        month,
+        'Junk Rate' AS metric,
+        CAST(junk_signups AS DOUBLE) / NULLIF(new_users, 0) AS rate
+      FROM monthly
+      ORDER BY
+        1,
+        2
+
+  source_mix:
+    sql: |
+      SELECT
+        signup_source,
+        CASE WHEN is_junk THEN 'Junk' ELSE 'Legit' END AS quality,
+        AGG(signups) AS signups
+      FROM main.users
+      GROUP BY
+        1,
+        2
+      ORDER BY
+        1,
+        2
+
+  monthly_table:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', date) AS month,
+        AGG(new_users_metric) AS new_users,
+        AGG(paid_signups) AS paid_signups,
+        AGG(junk_signups_metric) AS junk_signups,
+        AGG(paid_rate) AS paid_rate,
+        AGG(junk_rate) AS junk_rate
+      FROM main_serving.daily_metrics
+      WHERE
+        date >= (
+          SELECT
+            DATE_TRUNC('MONTH', MIN(date)) + INTERVAL '1' MONTH
+          FROM main_serving.daily_metrics
+        )
+        AND date < (
+          SELECT
+            DATE_TRUNC('MONTH', MAX(date))
+          FROM main_serving.daily_metrics
+        )
+        AND {{ filter_date_range('date', date_range) }}
+      GROUP BY
+        DATE_TRUNC('MONTH', date)
+      ORDER BY
+        DATE_TRUNC('MONTH', date)
+
+charts:
+  k_new_users:
+    label: New Users
+    query: kpis
+    type: kpi
+    value: new_users
+  k_paid_signups:
+    label: Paid Signups
+    query: kpis
+    type: kpi
+    value: paid_signups
+  k_junk_signups:
+    label: Junk Signups
+    query: kpis
+    type: kpi
+    value: junk_signups
+  k_legit_signups:
+    label: Legit Signups
+    query: kpis
+    type: kpi
+    value: legit_signups
+  k_paid_rate:
+    label: Paid Rate
+    query: kpis
+    type: kpi
+    value: paid_rate
+    style:
+      value:
+        format: percent_whole
+  k_junk_rate:
+    label: Junk Rate
+    query: kpis
+    type: kpi
+    value: junk_rate
+    style:
+      value:
+        format: percent_whole
+
+  users_area:
+    title: New Users by Month
+    query: monthly
+    type: area
+    x: month
+    y: new_users
+
+  rate_lines:
+    title: "Signup Quality: Paid vs Junk Rate by Month"
+    query: rate_trend
+    type: line
+    x: month
+    y: rate
+    color: metric
+    style:
+      axis_y:
+        labels:
+          format: percent_whole
+
+  source_bar:
+    title: "Signups by Channel: Legit vs Junk"
+    query: source_mix
+    type: bar
+    x: signup_source
+    y: signups
+    color: quality
+
+  monthly_table:
+    title: Monthly Acquisition Detail
+    query: monthly_table
+    type: table
+    style:
+      columns:
+        month:
+          format: "%b %Y"
+        new_users:
+          label: New Users
+          align: right
+        paid_signups:
+          label: Paid
+          align: right
+        junk_signups:
+          label: Junk
+          align: right
+        paid_rate:
+          label: Paid Rate
+          format: percent_whole
+          align: right
+        junk_rate:
+          label: Junk Rate
+          format: percent_whole
+          align: right
+
+rows:
+- text: |
+    **Go deeper:** [Lead Funnel](/revenue-ops/leads/funnel)  ·  [Market Segments](/revenue-ops/leads/market-segments)
+
+  # Hero-first: the new-users trend leads at full width, no numbers above it.
+- height: 300
+  cols: [users_area]
+- height: 280
+  cols: [rate_lines, source_bar]
+  # Framing prose beside the KPI cluster, height-matched so neither column
+  # leaves dead space; the detail table moved to its own full-width row.
+- cols:
+  - width: "42%"
+    title: Reading the acquisition mix
+    text: >
+      New-user acquisition ran on four channels: paid, organic, referral, and marketing, but only
+      the paid channel carries any junk-signup risk. Organic, referral, and marketing registrations
+      are all legitimate, while paid signups run close to an even split between legitimate and junk
+      (see the channel breakdown alongside). The monthly paid-signup rate swings widely across the
+      period, peaking in fall 2025 and dropping to its lowest points in 2026; the junk rate moves in
+      the same direction, suggesting junk volume rides along with paid-channel demand rather than a
+      fixed leak rate.
+  - width: "58%"
+    rows:
+    - cols: [k_new_users, k_paid_signups, k_junk_signups]
+    - cols: [k_legit_signups, k_paid_rate, k_junk_rate]
+- cols:
+  - monthly_table

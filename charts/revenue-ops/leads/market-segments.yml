@@ -1,0 +1,213 @@
+title: Market Segments
+notes: >
+  Who our leads are: every lead with revenue and headcount on file, grouped by
+  industry and by company-size tier. Bubble position shows the segment's typical
+  revenue and headcount; bubble size shows how many leads sit in it.
+
+variables:
+  date_range:
+    input: daterange
+
+  # Clicking an Industry cell in the table below filters the board to it.
+  industry:
+    input: multiselect
+    options:
+      static: [Education, Finance, Healthcare, Manufacturing, Professional Services, Retail, Technology]
+
+queries:
+  kpis:
+    sql: |
+      SELECT
+        AGG(lead_count) AS qualifying_leads,
+        AGG(total_addressable) AS total_addressable,
+        AGG(avg_revenue) AS avg_revenue,
+        AGG(avg_employees) AS avg_employees,
+        AGG(industries) AS industries
+      FROM main.leads
+      WHERE
+        annual_revenue > 0 AND number_of_employees > 0 AND {{ filter_date_range('created_at', date_range) }} AND {{ filter('industry', industry) }}
+
+  segments:
+    sql: |
+      SELECT
+        industry,
+        CASE
+          WHEN number_of_employees < 100
+          THEN 'Small'
+          WHEN number_of_employees < 1000
+          THEN 'Mid-Market'
+          ELSE 'Enterprise'
+        END AS size_tier,
+        AGG(lead_count) AS lead_count,
+        AGG(avg_revenue) AS avg_revenue,
+        AGG(avg_employees) AS avg_employees
+      FROM main.leads
+      WHERE
+        annual_revenue > 0 AND number_of_employees > 0 AND {{ filter_date_range('created_at', date_range) }} AND {{ filter('industry', industry) }}
+      GROUP BY
+        1,
+        2
+      ORDER BY
+        1,
+        2
+
+  tier_counts:
+    sql: |
+      SELECT
+        CASE
+          WHEN number_of_employees < 100
+          THEN 'Small'
+          WHEN number_of_employees < 1000
+          THEN 'Mid-Market'
+          ELSE 'Enterprise'
+        END AS size_tier,
+        CASE
+          WHEN number_of_employees < 100
+          THEN 1
+          WHEN number_of_employees < 1000
+          THEN 2
+          ELSE 3
+        END AS tier_order,
+        AGG(lead_count) AS lead_count
+      FROM main.leads
+      WHERE
+        annual_revenue > 0 AND number_of_employees > 0 AND {{ filter_date_range('created_at', date_range) }} AND {{ filter('industry', industry) }}
+      GROUP BY
+        1,
+        2
+      ORDER BY
+        tier_order
+
+  leads_by_industry:
+    sql: |
+      SELECT
+        industry,
+        AGG(lead_count) AS lead_count,
+        ROUND(1.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 4) AS share,
+        AGG(total_addressable) AS total_revenue,
+        AGG(avg_revenue) AS avg_revenue,
+        AGG(avg_employees) AS avg_employees
+      FROM main.leads
+      WHERE
+        annual_revenue > 0 AND number_of_employees > 0 AND {{ filter_date_range('created_at', date_range) }} AND {{ filter('industry', industry) }}
+      GROUP BY
+        1
+      ORDER BY
+        lead_count DESC
+
+charts:
+  k_leads:
+    label: Qualifying Leads
+    query: kpis
+    type: kpi
+    value: qualifying_leads
+    style:
+      value:
+        format: integer
+  k_tam:
+    label: Total Addressable Revenue
+    query: kpis
+    type: kpi
+    value: total_addressable
+    style:
+      value:
+        format: "$.3~s"
+  k_avg_revenue:
+    label: Avg Company Revenue
+    query: kpis
+    type: kpi
+    value: avg_revenue
+    style:
+      value:
+        format: "$.3~s"
+  k_avg_size:
+    label: Avg Company Size
+    query: kpis
+    type: kpi
+    value: avg_employees
+    style:
+      value:
+        format: integer
+  k_industries:
+    label: Industries
+    query: kpis
+    type: kpi
+    value: industries
+
+  segment_bubbles:
+    title: Segments by Revenue and Company Size
+    notes: Each bubble is one industry within one company-size tier; size is the number of leads in that
+      segment.
+    query: segments
+    type: scatter
+    x: avg_revenue
+    y: avg_employees
+    color: industry
+    size: lead_count
+    style:
+      axis_x:
+        labels:
+          format: currency
+      axis_y:
+        labels:
+          format: integer
+        scale:
+          continuous:
+            type: log
+
+  tier_bar:
+    title: Leads by Company Size
+    query: tier_counts
+    type: bar
+    x: size_tier
+    y: lead_count
+    sort:
+      by: tier_order
+
+  segment_note:
+    type: callout
+    message: >
+      Company size splits our leads more than industry does: Small, Mid-Market, and
+      Enterprise each hold roughly a third of the book, while revenue expectations stay
+      within a narrow band across every industry.
+
+  leads_by_industry_table:
+    title: Leads by Industry
+    query: leads_by_industry
+    type: table
+    style:
+      columns:
+        lead_count:
+          label: Leads
+          align: right
+        share:
+          format: percent_whole
+          align: right
+        avg_revenue:
+          label: Avg Revenue
+          format: "$.3~s"
+          align: right
+        avg_employees:
+          label: Avg Employees
+          format: integer
+          align: right
+        total_revenue:
+          label: Total Revenue
+          format: "$.3~s"
+          align: right
+
+rows:
+- height: 104
+  cols: [k_leads, k_tam, k_avg_revenue, k_avg_size, k_industries]
+
+  # Above-the-fold: the segment bubble map as a wide hero, with a stacked rail of
+  # a small supporting bar and a framing callout: dense, asymmetric preview crop.
+- height: 340
+  cols:
+  - width: "64%"
+    rows: [segment_bubbles]
+  - rows: [tier_bar, segment_note]
+
+- cols: [leads_by_industry_table]
+
+theme: paper

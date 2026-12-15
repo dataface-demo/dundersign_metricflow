@@ -1,0 +1,549 @@
+# Dundersign's semantics as a MetricFlow bundle fragment (schema v1). Datasets own calculations
+# (the metrics) and relationships; entities own keys and attributes; the `billing`
+# constellation conforms invoices and charges on account and month so one query can
+# read both.
+schema_version: v1
+bundle: dundersign
+generation_meta: {}
+dialect: duckdb
+
+datasets:
+- name: accounts
+  description: One row per company.
+  source:
+    location: dundersign.main.accounts
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: name
+      datatype: VARCHAR
+    - name: industry
+      datatype: VARCHAR
+    - name: account_type
+      datatype: VARCHAR
+    - name: billing_country
+      datatype: VARCHAR
+  key:
+  - id
+
+- name: persons
+  description: One row per human.
+  source:
+    location: dundersign.main.persons
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: email
+      datatype: VARCHAR
+    - name: company_name
+      datatype: VARCHAR
+    - name: is_junk_signup
+      datatype: BOOLEAN
+  key:
+  - id
+
+- name: teams
+  description: One row per product workspace.
+  source:
+    location: dundersign.main.teams
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: team_name
+      datatype: VARCHAR
+    - name: plan
+      datatype: VARCHAR
+    - name: seats_purchased
+      datatype: BIGINT
+  key:
+  - id
+  calculations:
+  - name: team_count
+    expr: COUNT(*)
+  - name: seats
+    expr: SUM(seats_purchased)
+
+- name: users
+  description: One row per product login.
+  source:
+    location: dundersign.main.users
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: plan
+      datatype: VARCHAR
+    - name: signup_source
+      datatype: VARCHAR
+    - name: is_active
+      datatype: BOOLEAN
+    - name: team_id
+      datatype: VARCHAR
+    - name: created_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: user_count
+    expr: COUNT(*)
+  - name: active_user_count
+    expr: COUNT(*) FILTER (WHERE is_active)
+  relationships:
+  - name: team
+    target: team
+    key:
+    - name: id
+      expr: team_id
+
+- name: subscriptions
+  description: One row per Stripe subscription.
+  source:
+    location: dundersign.main.subscriptions
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: user_id
+      datatype: VARCHAR
+    - name: status
+      datatype: VARCHAR
+    - name: billing
+      datatype: VARCHAR
+    - name: created_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: subscription_count
+    expr: COUNT(*)
+  - name: active_subscription_count
+    expr: COUNT(*) FILTER (WHERE status = 'active')
+  relationships:
+  - name: user
+    target: user
+    key:
+    - name: id
+      expr: user_id
+
+- name: invoices
+  description: One row per Stripe invoice.
+  source:
+    location: dundersign.main.invoices
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: account_id
+      datatype: VARCHAR
+    - name: person_id
+      datatype: VARCHAR
+    - name: subscription_id
+      datatype: VARCHAR
+    - name: status
+      datatype: VARCHAR
+    - name: billing_reason
+      datatype: VARCHAR
+    - name: total
+      datatype: DOUBLE
+    - name: amount_paid
+      datatype: DOUBLE
+    - name: created_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: invoice_count
+    expr: COUNT(*)
+  - name: invoiced_total
+    expr: SUM(total)
+  - name: paid_total
+    expr: SUM(amount_paid)
+  - name: collection_rate
+    expr: paid_total / invoiced_total
+  relationships:
+  - name: account
+    target: account
+    key:
+    - name: id
+      expr: account_id
+  - name: person
+    target: person
+    key:
+    - name: id
+      expr: person_id
+  - name: subscription
+    target: subscription
+    key:
+    - name: id
+      expr: subscription_id
+
+- name: charges
+  description: One row per Stripe charge.
+  source:
+    location: dundersign.main.charges
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: invoice_id
+      datatype: VARCHAR
+    - name: account_id
+      datatype: VARCHAR
+    - name: person_id
+      datatype: VARCHAR
+    - name: status
+      datatype: VARCHAR
+    - name: amount
+      datatype: DOUBLE
+    - name: amount_refunded
+      datatype: DOUBLE
+    - name: created_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: charge_count
+    expr: COUNT(*)
+  - name: charged_amount
+    expr: SUM(amount)
+  - name: refunded_amount
+    expr: SUM(amount_refunded)
+  - name: refund_rate
+    expr: refunded_amount / charged_amount
+  relationships:
+  - name: invoice
+    target: invoice
+    key:
+    - name: id
+      expr: invoice_id
+  - name: account
+    target: account
+    key:
+    - name: id
+      expr: account_id
+  - name: person
+    target: person
+    key:
+    - name: id
+      expr: person_id
+
+- name: refunds
+  description: One row per Stripe refund.
+  source:
+    location: dundersign.main.refunds
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: charge_id
+      datatype: VARCHAR
+    - name: reason
+      datatype: VARCHAR
+    - name: amount
+      datatype: DOUBLE
+    - name: created_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: refund_count
+    expr: COUNT(*)
+  - name: refund_total
+    expr: SUM(amount)
+  relationships:
+  - name: charge
+    target: charge
+    key:
+    - name: id
+      expr: charge_id
+
+- name: opportunities
+  description: One row per Salesforce opportunity.
+  source:
+    location: dundersign.main.opportunities
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: account_id
+      datatype: VARCHAR
+    - name: stage_name
+      datatype: VARCHAR
+    - name: amount
+      datatype: DECIMAL(28, 6)
+    - name: is_closed
+      datatype: BOOLEAN
+    - name: is_won
+      datatype: BOOLEAN
+    - name: created_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: opportunity_count
+    expr: COUNT(*)
+  - name: pipeline_amount
+    expr: SUM(amount) FILTER (WHERE NOT is_closed)
+  - name: won_amount
+    expr: SUM(amount) FILTER (WHERE is_won)
+  - name: won_count
+    expr: COUNT(*) FILTER (WHERE is_won)
+  - name: closed_count
+    expr: COUNT(*) FILTER (WHERE is_closed)
+  - name: win_rate
+    expr: won_count / closed_count
+  relationships:
+  - name: account
+    target: account
+    key:
+    - name: id
+      expr: account_id
+
+- name: documents
+  description: One row per document sent for signature.
+  source:
+    location: dundersign.main.documents
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: owner_user_id
+      datatype: VARCHAR
+    - name: team_id
+      datatype: VARCHAR
+    - name: status
+      datatype: VARCHAR
+    - name: days_to_complete
+      datatype: BIGINT
+    - name: created_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: documents_created
+    expr: COUNT(*)
+  - name: documents_completed
+    expr: COUNT(*) FILTER (WHERE status = 'completed')
+  - name: completion_rate
+    expr: documents_completed / documents_created
+  - name: avg_days_to_complete
+    expr: AVG(days_to_complete)
+  relationships:
+  # Role-playing: the `owner` relationship targets the `user` entity.
+  - name: owner
+    target: user
+    key:
+    - name: id
+      expr: owner_user_id
+  - name: team
+    target: team
+    key:
+    - name: id
+      expr: team_id
+
+- name: signatures
+  description: One row per signature field filled on a document.
+  source:
+    location: dundersign.main.signatures
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: document_id
+      datatype: VARCHAR
+    - name: field_type
+      datatype: VARCHAR
+    - name: signed_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: signature_count
+    expr: COUNT(*)
+  relationships:
+  - name: document
+    target: document
+    key:
+    - name: id
+      expr: document_id
+
+- name: tickets
+  description: One row per Zendesk support ticket.
+  source:
+    location: dundersign.main.tickets
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: priority
+      datatype: VARCHAR
+    - name: status
+      datatype: VARCHAR
+    - name: ticket_type
+      datatype: VARCHAR
+    - name: created_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: ticket_count
+    expr: COUNT(*)
+  - name: urgent_ticket_count
+    expr: COUNT(*) FILTER (WHERE priority = 'urgent')
+
+entities:
+- name: account
+  description: A customer company, keyed on the Salesforce account.
+  key:
+  - name: id
+    datatype: VARCHAR
+  sources:
+  - dataset: accounts
+    on: id = :id
+  attributes:
+  - name: name
+    expr: accounts.name
+  - name: industry
+    expr: accounts.industry
+  - name: account_type
+    expr: accounts.account_type
+  - name: country
+    expr: accounts.billing_country
+- name: person
+  description: A human, keyed on email across every source system.
+  key:
+  - name: id
+    datatype: VARCHAR
+  sources:
+  - dataset: persons
+    on: id = :id
+  attributes:
+  - name: email
+    expr: persons.email
+  - name: company_name
+    expr: persons.company_name
+  - name: is_junk_signup
+    expr: persons.is_junk_signup
+- name: team
+  description: A product workspace that users belong to.
+  key:
+  - name: id
+    datatype: VARCHAR
+  sources:
+  - dataset: teams
+    on: id = :id
+  attributes:
+  - name: name
+    expr: teams.team_name
+  - name: plan
+    expr: teams.plan
+- name: user
+  description: A product login.
+  key:
+  - name: id
+    datatype: VARCHAR
+  sources:
+  - dataset: users
+    on: id = :id
+  attributes:
+  - name: plan
+    expr: users.plan
+  - name: signup_source
+    expr: users.signup_source
+  - name: is_active
+    expr: users.is_active
+- name: subscription
+  key:
+  - name: id
+    datatype: VARCHAR
+  sources:
+  - dataset: subscriptions
+    on: id = :id
+  attributes:
+  - name: status
+    expr: subscriptions.status
+  - name: billing
+    expr: subscriptions.billing
+- name: invoice
+  key:
+  - name: id
+    datatype: VARCHAR
+  sources:
+  - dataset: invoices
+    on: id = :id
+  attributes:
+  - name: status
+    expr: invoices.status
+  - name: billing_reason
+    expr: invoices.billing_reason
+- name: charge
+  key:
+  - name: id
+    datatype: VARCHAR
+  sources:
+  - dataset: charges
+    on: id = :id
+  attributes:
+  - name: status
+    expr: charges.status
+- name: refund
+  key:
+  - name: id
+    datatype: VARCHAR
+  sources:
+  - dataset: refunds
+    on: id = :id
+- name: opportunity
+  key:
+  - name: id
+    datatype: VARCHAR
+  sources:
+  - dataset: opportunities
+    on: id = :id
+  attributes:
+  - name: stage_name
+    expr: opportunities.stage_name
+- name: document
+  key:
+  - name: id
+    datatype: VARCHAR
+  sources:
+  - dataset: documents
+    on: id = :id
+  attributes:
+  - name: status
+    expr: documents.status
+- name: signature
+  key:
+  - name: id
+    datatype: VARCHAR
+  sources:
+  - dataset: signatures
+    on: id = :id
+- name: ticket
+  key:
+  - name: id
+    datatype: VARCHAR
+  sources:
+  - dataset: tickets
+    on: id = :id
+
+# A cross-dataset metric set: billing by account.
+constellations:
+- name: billing
+  roles:
+  - name: account
+    datatype: REF(account)
+  - name: month
+    datatype: TIMESTAMP
+  metrics:
+  - name: invoiced_total
+    expr: AGG(invoices.invoiced_total)
+  - name: charged_amount
+    expr: AGG(charges.charged_amount)
+  - name: uncharged
+    expr: AGG(invoiced_total) - AGG(charged_amount)
+  facts:
+  - dataset: invoices
+    roles:
+    - name: account
+      expr: account
+    - name: month
+      expr: DATE_TRUNC('month', created_at)
+  - dataset: charges
+    roles:
+    - name: account
+      expr: account
+    - name: month
+      expr: DATE_TRUNC('month', created_at)

@@ -1,0 +1,41 @@
+title: Sales and documents
+queries:
+  pipeline:
+    type: sql
+    source: db
+    sql: |
+      SELECT account.industry AS industry,
+             AGG(pipeline_amount) AS pipeline,
+             AGG(won_amount) AS won,
+             AGG(win_rate) AS win_rate
+      FROM opportunities
+      GROUP BY 1
+      ORDER BY 2 DESC
+  documents:
+    type: sql
+    source: db
+    sql: |
+      SELECT owner.plan AS plan,
+             DATE_TRUNC('month', created_at) AS month,
+             AGG(documents_created) AS created,
+             AGG(completion_rate) AS completion_rate
+      FROM documents
+      GROUP BY 1, 2
+      ORDER BY 2, 1
+charts:
+  pipeline:
+    title: Pipeline and won by industry
+    query: pipeline
+    type: bar
+    x: industry
+    y: [pipeline, won]
+  completion:
+    title: Document completion rate by owner plan
+    query: documents
+    type: line
+    x: month
+    y: completion_rate
+    color: plan
+rows:
+- pipeline
+- completion

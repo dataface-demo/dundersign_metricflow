@@ -1,0 +1,394 @@
+title: Cohort Retention
+notes: Do subscribers stick? Signup-month cohorts tracked month by month against how many are still active.
+
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  cohort_grid:
+    sql: |
+      WITH anchor AS (
+        SELECT
+          AGG(as_of) AS as_of
+        FROM main.subscriptions
+      ), cohorts AS (
+        SELECT
+          id,
+          DATE_TRUNC('MONTH', start_date_at) AS cohort_month,
+          ended_at
+        FROM main.subscriptions
+        WHERE
+          {{ filter_date_range('start_date_at', date_range) }}
+      ), sizes AS (
+        SELECT
+          cohort_month,
+          COUNT(*) AS cohort_size
+        FROM cohorts
+        GROUP BY
+          1
+      ), months AS (
+        SELECT
+          UNNEST(GENERATE_SERIES(0, 9)) AS months_since
+      ), grid AS (
+        SELECT
+          s.cohort_month,
+          s.cohort_size,
+          m.months_since,
+          s.cohort_month + INTERVAL '1' MONTH * m.months_since AS checkpoint_month
+        FROM sizes AS s
+        CROSS JOIN months AS m
+      )
+      SELECT
+        g.cohort_month,
+        g.months_since,
+        g.cohort_size,
+        COUNT(c.id) AS retained_count,
+        ROUND(1.0 * COUNT(c.id) / g.cohort_size, 4) AS retention_pct
+      FROM grid AS g
+      CROSS JOIN anchor AS a
+      JOIN cohorts AS c
+        ON c.cohort_month = g.cohort_month
+        AND (
+          c.ended_at IS NULL OR c.ended_at > g.checkpoint_month
+        )
+      WHERE
+        g.checkpoint_month <= a.as_of
+      GROUP BY
+        1,
+        2,
+        3
+      ORDER BY
+        1,
+        2
+
+  retention_curve:
+    sql: |
+      WITH anchor AS (
+        SELECT
+          AGG(as_of) AS as_of
+        FROM main.subscriptions
+      ), cohorts AS (
+        SELECT
+          id,
+          DATE_TRUNC('MONTH', start_date_at) AS cohort_month,
+          ended_at
+        FROM main.subscriptions
+        WHERE
+          {{ filter_date_range('start_date_at', date_range) }}
+      ), sizes AS (
+        SELECT
+          cohort_month,
+          COUNT(*) AS cohort_size
+        FROM cohorts
+        GROUP BY
+          1
+      ), months AS (
+        SELECT
+          UNNEST(GENERATE_SERIES(0, 9)) AS months_since
+      ), grid AS (
+        SELECT
+          s.cohort_month,
+          s.cohort_size,
+          m.months_since,
+          s.cohort_month + INTERVAL '1' MONTH * m.months_since AS checkpoint_month
+        FROM sizes AS s
+        CROSS JOIN months AS m
+      ), retained AS (
+        SELECT
+          g.cohort_month,
+          g.months_since,
+          g.cohort_size,
+          COUNT(c.id) AS retained_count
+        FROM grid AS g
+        CROSS JOIN anchor AS a
+        JOIN cohorts AS c
+          ON c.cohort_month = g.cohort_month
+          AND (
+            c.ended_at IS NULL OR c.ended_at > g.checkpoint_month
+          )
+        WHERE
+          g.checkpoint_month <= a.as_of
+        GROUP BY
+          1,
+          2,
+          3
+      )
+      SELECT
+        months_since,
+        ROUND(1.0 * SUM(retained_count) / SUM(cohort_size), 4) AS retention_pct
+      FROM retained
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  cohort_summary:
+    sql: |
+      WITH anchor AS (
+        SELECT
+          AGG(as_of) AS as_of
+        FROM main.subscriptions
+      ), cohorts AS (
+        SELECT
+          id,
+          DATE_TRUNC('MONTH', start_date_at) AS cohort_month,
+          ended_at
+        FROM main.subscriptions
+        WHERE
+          {{ filter_date_range('start_date_at', date_range) }}
+      ), sizes AS (
+        SELECT
+          cohort_month,
+          COUNT(*) AS cohort_size
+        FROM cohorts
+        GROUP BY
+          1
+      ), months AS (
+        SELECT
+          UNNEST(GENERATE_SERIES(0, 9)) AS months_since
+      ), grid AS (
+        SELECT
+          s.cohort_month,
+          s.cohort_size,
+          m.months_since,
+          s.cohort_month + INTERVAL '1' MONTH * m.months_since AS checkpoint_month
+        FROM sizes AS s
+        CROSS JOIN months AS m
+      ), retained AS (
+        SELECT
+          g.cohort_month,
+          g.months_since,
+          g.cohort_size,
+          ROUND(1.0 * COUNT(c.id) / g.cohort_size, 4) AS retention_pct
+        FROM grid AS g
+        CROSS JOIN anchor AS a
+        JOIN cohorts AS c
+          ON c.cohort_month = g.cohort_month
+          AND (
+            c.ended_at IS NULL OR c.ended_at > g.checkpoint_month
+          )
+        WHERE
+          g.checkpoint_month <= a.as_of
+        GROUP BY
+          1,
+          2,
+          3
+      )
+      SELECT
+        cohort_month,
+        cohort_size,
+        MAX(retention_pct) FILTER(WHERE
+          months_since = 1) AS month1_pct,
+        MAX(retention_pct) FILTER(WHERE
+          months_since = 3) AS month3_pct,
+        MAX(retention_pct) FILTER(WHERE
+          months_since = 6) AS month6_pct,
+        MAX(retention_pct) FILTER(WHERE
+          months_since = 9) AS month9_pct
+      FROM retained
+      GROUP BY
+        cohort_month,
+        cohort_size
+      ORDER BY
+        cohort_month DESC
+
+  headline_kpis:
+    sql: |
+      WITH anchor AS (
+        SELECT
+          AGG(as_of) AS as_of
+        FROM main.subscriptions
+      ), cohorts AS (
+        SELECT
+          id,
+          DATE_TRUNC('MONTH', start_date_at) AS cohort_month,
+          ended_at
+        FROM main.subscriptions
+        WHERE
+          {{ filter_date_range('start_date_at', date_range) }}
+      ), sizes AS (
+        SELECT
+          cohort_month,
+          COUNT(*) AS cohort_size
+        FROM cohorts
+        GROUP BY
+          1
+      ), months AS (
+        SELECT
+          UNNEST(GENERATE_SERIES(0, 9)) AS months_since
+      ), grid AS (
+        SELECT
+          s.cohort_month,
+          s.cohort_size,
+          m.months_since,
+          s.cohort_month + INTERVAL '1' MONTH * m.months_since AS checkpoint_month
+        FROM sizes AS s
+        CROSS JOIN months AS m
+      ), retained AS (
+        SELECT
+          g.cohort_month,
+          g.months_since,
+          g.cohort_size,
+          COUNT(c.id) AS retained_count
+        FROM grid AS g
+        CROSS JOIN anchor AS a
+        JOIN cohorts AS c
+          ON c.cohort_month = g.cohort_month
+          AND (
+            c.ended_at IS NULL OR c.ended_at > g.checkpoint_month
+          )
+        WHERE
+          g.checkpoint_month <= a.as_of
+        GROUP BY
+          1,
+          2,
+          3
+      )
+      SELECT
+        (
+          SELECT
+            COUNT(*)
+          FROM cohorts
+        ) AS total_subscribers,
+        ROUND(
+          1.0 * (
+            SELECT
+              COUNT(*)
+            FROM cohorts
+            WHERE
+              ended_at IS NULL
+          ) / (
+            SELECT
+              COUNT(*)
+            FROM cohorts
+          ),
+          4
+        ) AS active_rate_pct,
+        (
+          SELECT
+            ROUND(1.0 * SUM(retained_count) / SUM(cohort_size), 4)
+          FROM retained
+          WHERE
+            months_since = 1
+        ) AS month1_retention_pct,
+        (
+          SELECT
+            ROUND(1.0 * SUM(retained_count) / SUM(cohort_size), 4)
+          FROM retained
+          WHERE
+            months_since = 6
+        ) AS month6_retention_pct
+
+charts:
+  total_subscribers_kpi:
+    label: Total Subscribers
+    query: headline_kpis
+    type: kpi
+    value: total_subscribers
+    style:
+      value:
+        format: integer
+
+  active_rate_kpi:
+    label: Active Today
+    query: headline_kpis
+    type: kpi
+    value: active_rate_pct
+    style:
+      value:
+        format: percent
+
+  month1_retention_kpi:
+    label: Month-1 Retention
+    query: headline_kpis
+    type: kpi
+    value: month1_retention_pct
+    style:
+      value:
+        format: percent
+
+  month6_retention_kpi:
+    label: Month-6 Retention
+    query: headline_kpis
+    type: kpi
+    value: month6_retention_pct
+    style:
+      value:
+        format: percent
+
+  cohort_heatmap:
+    title: Retention by Signup Cohort
+    subtitle: Share of each cohort still subscribed, month by month since signup
+    query: cohort_grid
+    type: heatmap
+    x: months_since
+    y: cohort_month
+    color: retention_pct
+    x_label: Months Since Signup
+    y_label: Signup Cohort
+
+  retention_curve_line:
+    title: Blended Retention Curve
+    query: retention_curve
+    type: line
+    x: months_since
+    y: retention_pct
+    x_label: Months Since Signup
+    y_label: Retention %
+    style:
+      axis_x:
+        labels:
+          format: d
+      axis_y:
+        labels:
+          format: percent
+
+  early_churn_callout:
+    type: callout
+    message: "Nearly all churn lands in month 1: cohorts that make it past their first month stay subscribed."
+
+  cohort_summary_table:
+    title: Cohort Detail
+    subtitle: Retention checkpoints at month 1, 3, 6, and 9 (blank = cohort hasn't reached that checkpoint
+      yet)
+    query: cohort_summary
+    type: table
+    style:
+      columns:
+        cohort_month:
+          label: Cohort
+        cohort_size:
+          label: Size
+          align: right
+        month1_pct:
+          label: Month 1
+          format: percent
+          align: right
+        month3_pct:
+          label: Month 3
+          format: percent
+          align: right
+        month6_pct:
+          label: Month 6
+          format: percent
+          align: right
+        month9_pct:
+          label: Month 9
+          format: percent
+          align: right
+
+rows:
+- height: 104
+  cols: [total_subscribers_kpi, active_rate_kpi, month1_retention_kpi, month6_retention_kpi]
+
+  # Above-the-fold: the cohort heatmap as a wide, dense hero, with a rail
+  # stacking the blended retention curve over an insight callout: asymmetric,
+  # not another uniform 2-across pair.
+- height: 380
+  cols:
+  - width: "62%"
+    rows: [cohort_heatmap]
+  - rows: [retention_curve_line, early_churn_callout]
+
+- cols: [cohort_summary_table]

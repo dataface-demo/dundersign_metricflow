@@ -1,0 +1,12 @@
+# Fivetran source-staging packages, used where their column expectations match
+# what faketran emits. We try them at the staging layer; gaps fall back to
+# hand-rolled `stg_*` models in models/staging/.
+packages:
+  - package: fivetran/salesforce
+    version: [">=2.4.1", "<3.0.0"]
+  - package: fivetran/stripe
+    version: [">=1.10.2", "<2.0.0"]
+  - package: fivetran/zendesk
+    version: [">=1.10.0", "<2.0.0"]
+  - package: fivetran/hubspot
+    version: [">=1.10.1", "<2.0.0"]

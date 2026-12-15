@@ -1,0 +1,282 @@
+title: Signature Completion Reliability
+notes: How reliably documents reach a completed signature over time, and where completion slips by plan and
+  recipient role.
+theme: vivid
+
+variables:
+  date_range:
+    input: daterange
+  plan:
+    input: multiselect
+    options:
+      static: [professional_annual, professional_monthly, trial, expired, churned]
+
+  # Clicking a Team cell in the completion table filters it to that team.
+  team_name:
+    label: Team
+    input: multiselect
+    options:
+      query: team_options
+      column: team_name
+
+queries:
+  team_options:
+    sql: |
+      SELECT DISTINCT team_name
+      FROM main.teams
+      ORDER BY 1
+  kpis:
+    sql: |
+      SELECT
+        AGG(total_documents) AS total_documents,
+        AGG(completed) AS completed_documents,
+        AGG(completion_rate) AS completion_rate,
+        (
+          SELECT
+            ROUND(1.0 * COUNT(*) / NULLIF(COUNT(DISTINCT document_id), 0), 2)
+          FROM main.document_recipients
+        ) AS avg_recipients_per_doc
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }}
+
+  completion_trend:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', created_at) AS month_start,
+        AGG(completion_rate) AS completion_rate
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  recipient_funnel:
+    sql: |
+      SELECT
+        'Sent' AS stage,
+        1 AS stage_order,
+        AGG(recipient_count) AS recipient_count
+      FROM main.document_recipients
+      WHERE
+        {{ filter_date_range('sent_at', date_range) }}
+      UNION ALL
+      SELECT
+        'Viewed',
+        2,
+        COUNT(*) FILTER(WHERE
+          NOT viewed_at IS NULL)
+      FROM main.document_recipients
+      WHERE
+        {{ filter_date_range('sent_at', date_range) }}
+      UNION ALL
+      SELECT
+        'Signed',
+        3,
+        COUNT(*) FILTER(WHERE
+          NOT signed_at IS NULL)
+      FROM main.document_recipients
+      WHERE
+        {{ filter_date_range('sent_at', date_range) }}
+      ORDER BY
+        stage_order
+
+  completion_by_plan:
+    sql: |
+      SELECT
+        u.plan,
+        COUNT(d.id) AS documents,
+        ROUND(1.0 * COUNT(*) FILTER (WHERE d.status = 'completed') / NULLIF(COUNT(d.id), 0), 4) AS completion_rate
+      FROM main.documents d
+      JOIN main.users u ON d.owner_user_id = u.id
+      WHERE NOT u.is_junk
+        AND {{ filter_date_range('d.created_at', date_range) }}
+        AND {{ filter('u.plan', plan) }}
+      GROUP BY 1
+      ORDER BY completion_rate DESC
+
+  sign_rate_by_role:
+    sql: |
+      SELECT
+        recipient_role,
+        AGG(total_recipients) AS total_recipients,
+        AGG(sign_rate) AS sign_rate
+      FROM main.document_recipients
+      WHERE
+        {{ filter_date_range('sent_at', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        sign_rate DESC
+
+  team_completion_table:
+    sql: |
+      SELECT
+        t.team_name,
+        COUNT(d.id) AS documents,
+        COUNT(*) FILTER (WHERE d.status = 'completed') AS completed,
+        1.0 * COUNT(*) FILTER (WHERE d.status = 'completed') / NULLIF(COUNT(d.id), 0) AS completion_rate
+      FROM main.documents d
+      JOIN main.teams t ON d.team_id = t.id
+      WHERE {{ filter_date_range('d.created_at', date_range) }}
+        AND {{ filter('t.team_name', team_name) }}
+      GROUP BY 1
+      ORDER BY documents DESC
+      LIMIT 12
+
+charts:
+  total_documents_kpi:
+    label: Documents
+    query: kpis
+    type: kpi
+    value: total_documents
+
+  completed_documents_kpi:
+    label: Completed
+    query: kpis
+    type: kpi
+    value: completed_documents
+
+  completion_rate_kpi:
+    label: Completion Rate
+    query: kpis
+    type: kpi
+    value: completion_rate
+    style:
+      value:
+        format: percent
+        font:
+          size: 48
+
+  avg_recipients_kpi:
+    label: Avg Recipients / Doc
+    query: kpis
+    type: kpi
+    value: avg_recipients_per_doc
+
+  completion_trend_area:
+    title: Completion Rate by Month
+    notes: Share of documents created each month that eventually reach "completed."
+    query: completion_trend
+    type: area
+    x: month_start
+    y: completion_rate
+    style:
+      axis_y:
+        labels:
+          format: percent
+
+  recipient_funnel:
+    title: Recipients by Signing Stage
+    query: recipient_funnel
+    type: bar
+    x: stage
+    y: recipient_count
+    sort:
+      by: stage_order
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  template_origin_callout:
+    type: callout
+    title: About a quarter of documents come from a template
+    message: >
+      The rest are drafted from scratch, so a template cut of this board would
+      speak for a quarter of the volume. The plan and recipient-role cuts below
+      cover nearly all of it, which is why they are the segment views shown
+      here.
+
+  completion_by_plan_bar:
+    title: Completion Rate by Plan
+    query: completion_by_plan
+    type: bar
+    x: plan
+    y: completion_rate
+    sort:
+      by: completion_rate
+      order: desc
+    style:
+      axis_y:
+        labels:
+          format: percent
+
+  sign_rate_by_role_bar:
+    title: Sign Rate by Recipient Role
+    query: sign_rate_by_role
+    type: bar
+    x: recipient_role
+    y: sign_rate
+    sort:
+      by: sign_rate
+      order: desc
+    style:
+      axis_y:
+        labels:
+          format: percent
+
+  team_completion_table:
+    title: Completion by Team (Top 12 by Volume)
+    query: team_completion_table
+    type: table
+    style:
+      columns:
+        team_name:
+          label: Team
+        documents:
+          align: right
+        completed:
+          align: right
+        completion_rate:
+          label: Completion Rate
+          format: percent
+          align: right
+
+rows:
+  # Hero-first: the recipient funnel leads full-width, with the completion-
+  # rate stat folded into the KPI row below rather than floating in a column
+  # beside the chart.
+- height: 300
+  cols: [recipient_funnel]
+
+- height: 110
+  cols:
+  - completion_rate_kpi
+  - total_documents_kpi
+  - completed_documents_kpi
+  - avg_recipients_kpi
+
+- height: 280
+  cols:
+  - width: "58%"
+    rows: [completion_trend_area]
+  - rows: [template_origin_callout]
+
+- cols:
+  - width: "45%"
+    title: Reading the trend
+    text: >
+      Completion holds steady across documents month over month: there's
+      no seasonal drift or decay, so the sizable share that never reaches
+      "completed" is a structural signing-flow gap, not a recent
+      regression. The first and last months are both partial and neither
+      is comparable to the months between them: the opening month rests
+      on only a couple of hundred documents, while the most recent one
+      reads low because its documents have not had time to be signed. Of
+      recipients sent a document, the large majority open it, and a
+      majority go on to sign, so the biggest drop-off is
+      between send and view, not view and sign. Plan tier barely moves
+      the needle across all five plans, but recipient role does: signers
+      and approvers sign at a similar, well-above-average rate, while
+      viewers and cc'd recipients (who are never asked to sign) sit at
+      zero by design.
+  - width: "55%"
+    rows: [completion_by_plan_bar]
+
+- cols: [sign_rate_by_role_bar]
+
+- cols:
+  - team_completion_table

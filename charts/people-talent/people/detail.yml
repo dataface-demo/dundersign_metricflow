@@ -1,0 +1,182 @@
+title: Employee 360
+notes: "One employee, every angle: title, pay, tenure, and department peers."
+
+# Claims the worker table's generated detail route, so auto-linked drills land
+# here instead of the generic browser.
+aliases:
+- /data/db/main/employees/detail/
+
+# `id` is the worker id from employees.id; passed in by links from the
+# headcount and roster boards, and by the alias above. When absent, falls back
+# to the longest-tenured active worker (earliest hired_at) so the board always
+# renders standalone.
+variables:
+  id:
+    visible: false
+    default: ""
+
+queries:
+  header:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ id }}', '') IS NOT NULL THEN '{{ id }}'
+          ELSE (SELECT id FROM main.employees
+                WHERE is_active ORDER BY hired_at ASC, id ASC LIMIT 1)
+        END AS wid
+      )
+      SELECT
+        w.first_name || ' ' || w.last_name                                             AS name,
+        w.job_title,
+        w.department,
+        w.employee_type,
+        w.pay_rate,
+        date_diff('month', w.hired_at, coalesce(w.terminated_at, current_timestamp))  AS tenure_months,
+        w.hired_at                                                                     AS hired_date,
+        CASE WHEN w.is_active THEN 'Active' ELSE 'Terminated' END                     AS status
+      FROM main.employees w, resolved
+      WHERE w.id = resolved.wid
+      LIMIT 1
+
+  dept_peers:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ id }}', '') IS NOT NULL THEN '{{ id }}'
+          ELSE (SELECT id FROM main.employees
+                WHERE is_active ORDER BY hired_at ASC, id ASC LIMIT 1)
+        END AS wid
+      )
+      SELECT
+        p.first_name || ' ' || p.last_name AS name,
+        p.job_title,
+        p.pay_rate
+      FROM main.employees p, resolved
+      WHERE p.is_active
+        AND p.department = (SELECT department FROM main.employees WHERE id = resolved.wid)
+        AND p.id != resolved.wid
+      ORDER BY p.pay_rate DESC
+
+  dept_pay_compare:
+    sql: |
+      WITH resolved AS (
+        SELECT CASE
+          WHEN nullif('{{ id }}', '') IS NOT NULL THEN '{{ id }}'
+          ELSE (SELECT id FROM main.employees
+                WHERE is_active ORDER BY hired_at ASC, id ASC LIMIT 1)
+        END AS wid
+      )
+      SELECT w.first_name AS label, w.pay_rate
+      FROM main.employees w, resolved
+      WHERE w.id = resolved.wid
+      UNION ALL
+      SELECT
+        'Dept Avg'          AS label,
+        ROUND(AVG(p.pay_rate)) AS pay_rate
+      FROM main.employees p, resolved
+      WHERE p.is_active
+        AND p.department = (SELECT department FROM main.employees WHERE id = resolved.wid)
+
+charts:
+  name_kpi:
+    label: Name
+    query: header
+    type: kpi
+    value: name
+
+  job_title_kpi:
+    label: Title
+    query: header
+    type: kpi
+    value: job_title
+
+  department_kpi:
+    label: Department
+    query: header
+    type: kpi
+    value: department
+
+  pay_rate_kpi:
+    label: Annual Pay
+    query: header
+    type: kpi
+    value: pay_rate
+    style:
+      value:
+        format: currency_whole
+
+  tenure_kpi:
+    label: Tenure (months)
+    query: header
+    type: kpi
+    value: tenure_months
+    style:
+      value:
+        format: integer
+
+  hired_kpi:
+    label: Hire Date
+    query: header
+    type: kpi
+    value: hired_date
+
+  status_kpi:
+    label: Status
+    query: header
+    type: kpi
+    value: status
+
+  dept_peers:
+    title: Department Peers
+    query: dept_peers
+    type: table
+    style:
+      columns:
+        job_title:
+          label: Title
+        pay_rate:
+          label: Annual Pay
+          format: currency_whole
+          align: right
+
+  employee_type_kpi:
+    label: Employment Type
+    query: header
+    type: kpi
+    value: employee_type
+
+  dept_pay_compare:
+    title: Pay vs. Department Average
+    query: dept_pay_compare
+    type: bar
+    x: label
+    y: pay_rate
+    y_label: Pay ($)
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+rows:
+- text: |
+    [People & Talent](/people-talent/people/pay-bands)  ·  **Employee 360**
+
+- height: 110
+  cols:
+  - name_kpi
+  - job_title_kpi
+  - department_kpi
+  - pay_rate_kpi
+  - tenure_kpi
+
+- height: 110
+  cols:
+  - employee_type_kpi
+  - hired_kpi
+  - status_kpi
+
+- height: 320
+  cols:
+  - width: "62%"
+    rows: [dept_peers]
+  - rows: [dept_pay_compare]

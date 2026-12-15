@@ -1,0 +1,25 @@
+name: auto-merge sync PRs
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  merge:
+    if: >-
+      github.event.pull_request.head.ref == 'dbt-charts-sync' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == format('dbt-charts-sync-{0}[bot]', github.repository_owner)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # --delete-branch deletes a ref, which is a contents permission
+      pull-requests: write
+    steps:
+      - name: Merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr merge "$PR" --squash --delete-branch --repo "$GITHUB_REPOSITORY"

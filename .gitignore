@@ -1,0 +1,8 @@
+.venv/
+.dct/
+__pycache__/
+dbt_packages/
+logs/
+target/
+*.duckdb.wal
+billing.html

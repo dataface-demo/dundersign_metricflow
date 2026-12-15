@@ -1,0 +1,94 @@
+title: Won revenue
+text: A timespan button row for the whole board, and a group-by button row for one chart.
+notes: >
+  `input: radio` draws every option as a button; `style.variables.presets_display:
+  buttons` does the same for a daterange's presets. Both are plain links, so a
+  shared URL keeps the choice; the buttons appear on a live board. `group_by` is a radio: a `{% if %}` chain in
+  the SQL
+  maps each option to its column, because `{{ group_by }}` is a bound parameter
+  and cannot name one. The group-by button row sits in a nested board below the
+  chart's title and subtitle, so it controls that chart alone.
+
+style:
+  variables:
+    presets_display: buttons
+
+variables:
+  span:
+    input: daterange
+    default: last_6_months
+    presets:
+    - today
+    - last_5_days
+    - last_1_months
+    - last_3_months
+    - last_6_months
+    - year_to_date
+    - last_12_months
+    - last_5_years
+
+queries:
+  by_group:
+    sql: |
+      SELECT
+        {% if group_by == 'Lead source' %}lead_source
+        {% elif group_by == 'Deal type' %}opportunity_type
+        {% else %}owner_name{% endif %} AS grp,
+        ROUND(SUM(amount) FILTER (WHERE is_won), 0) AS won_amount
+      FROM main.opportunities
+      WHERE {{ filter_date_range('close_at', span) }}
+      GROUP BY 1
+      HAVING SUM(amount) FILTER (WHERE is_won) > 0
+      ORDER BY won_amount DESC
+      LIMIT 8
+
+  weekly:
+    sql: |
+      SELECT
+        DATE_TRUNC('WEEK', close_at) AS week,
+        AGG(won_revenue_metric) AS won_revenue
+      FROM main.opportunities
+      WHERE
+        is_closed AND {{ filter_date_range('close_at', span) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+charts:
+  group_bar:
+    query: by_group
+    type: bar
+    x: grp
+    y: won_amount
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+  weekly_line:
+    title: Won revenue by week
+    query: weekly
+    type: line
+    x: week
+    y: won_revenue
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+rows:
+- weekly_line
+- title: Won revenue by group
+  text: Choose how the bars are grouped.
+  style:
+    variables:
+      position: top
+  variables:
+    group_by:
+      input: radio
+      options:
+        static: [Rep, Lead source, Deal type]
+      default: Rep
+  rows:
+  - group_bar

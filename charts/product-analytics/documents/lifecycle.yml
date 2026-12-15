@@ -1,0 +1,258 @@
+title: "Document Lifecycle: Created → Sent → Completed"
+notes: How the growing pool of documents splits between completed and still-pending as volume scales, and how
+  old the pending backlog is getting.
+
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  kpis:
+    sql: |
+      SELECT
+        AGG(total_documents) AS total_documents,
+        AGG(pending_documents) AS pending_documents,
+        AGG(completion_rate) AS completion_rate,
+        COUNT(*) FILTER(WHERE
+          status = 'sent'
+          AND DATE_DIFF('DAY', sent_at, (
+            SELECT
+              MAX(created_at)
+            FROM main.documents
+          )) >= 365) AS backlog_over_1yr
+      FROM main.documents
+      WHERE
+        {{ filter_date_range('created_at', date_range) }}
+
+  lifecycle_stacked:
+    notes: >
+      Running totals of documents that have reached "completed" vs. those still sitting
+      at "sent" (never completed), by month created. Long format so the two stacks sum
+      to cumulative total documents created.
+    sql: |
+      WITH monthly AS (
+        SELECT
+          DATE_TRUNC('MONTH', created_at) AS month,
+          AGG(total_documents) AS created,
+          AGG(completed) AS completed
+        FROM main.documents
+        GROUP BY
+          1
+      ), cum AS (
+        SELECT
+          month,
+          SUM(created) OVER (ORDER BY month) AS cum_created,
+          SUM(completed) OVER (ORDER BY month) AS cum_completed
+        FROM monthly
+      )
+      /* date_range filters the displayed months per UNION branch, not the */
+      /* monthly CTE; the running totals sum over full history so the stacks */
+      /* stay truthful when a window is selected. */
+      SELECT
+        month,
+        'Completed' AS stage,
+        cum_completed AS value
+      FROM cum
+      WHERE
+        {{ filter_date_range('month', date_range) }}
+      UNION ALL
+      SELECT
+        month,
+        'Pending (never completed)' AS stage,
+        cum_created - cum_completed AS value
+      FROM cum
+      WHERE
+        {{ filter_date_range('month', date_range) }}
+      ORDER BY
+        month,
+        stage
+
+  backlog_age:
+    notes: How long the documents still sitting at "sent" have been waiting, as of the most recent document in
+      the dataset.
+    sql: |
+      SELECT
+        CASE
+          WHEN age_days < 30 THEN '0-30 days'
+          WHEN age_days < 90 THEN '30-90 days'
+          WHEN age_days < 180 THEN '90-180 days'
+          WHEN age_days < 365 THEN '180-365 days'
+          ELSE '365+ days'
+        END AS age_bucket,
+        MIN(age_days) AS sort_order,
+        COUNT(*) AS pending_count
+      FROM (
+        SELECT date_diff('day', sent_at, (SELECT MAX(created_at) FROM main.documents)) AS age_days
+        FROM main.documents
+        WHERE status = 'sent'
+          AND {{ filter_date_range('created_at', date_range) }}
+      )
+      GROUP BY 1
+      ORDER BY sort_order
+
+  monthly_detail:
+    sql: |
+      WITH monthly AS (
+        SELECT
+          DATE_TRUNC('MONTH', created_at) AS month,
+          AGG(total_documents) AS created,
+          AGG(completed) AS completed
+        FROM main.documents
+        GROUP BY
+          1
+      ), cumulative AS (
+        SELECT
+          month,
+          created,
+          completed,
+          SUM(created - completed) OVER (ORDER BY month) AS cumulative_pending
+        FROM monthly
+      )
+      /* date_range filters the displayed months in the final SELECT, not the */
+      /* monthly CTE; cumulative_pending sums over full history. */
+      SELECT
+        month,
+        created,
+        completed,
+        1.0 * completed / NULLIF(created, 0) AS completion_pct,
+        cumulative_pending
+      FROM cumulative
+      WHERE
+        {{ filter_date_range('month', date_range) }}
+      ORDER BY
+        month
+
+charts:
+  total_documents_kpi:
+    label: Total Documents
+    query: kpis
+    type: kpi
+    value: total_documents
+
+  pending_documents_kpi:
+    label: Currently Pending
+    query: kpis
+    type: kpi
+    value: pending_documents
+
+  completion_rate_kpi:
+    label: Completion Rate
+    query: kpis
+    type: kpi
+    value: completion_rate
+    style:
+      value:
+        format: percent
+
+  backlog_over_1yr_kpi:
+    label: Pending 365+ Days
+    query: kpis
+    type: kpi
+    value: backlog_over_1yr
+
+  lifecycle_stacked_area:
+    title: Cumulative Documents by Lifecycle Stage
+    notes: Total documents created keeps climbing, and the completed share keeps pace, but the pending stack
+      (still "sent," never completed) widens right alongside it. The running totals span full history by
+      design, so the stacked top edge is the true running total through the last visible month, not a total
+      re-based to the selected window.
+    query: lifecycle_stacked
+    type: area
+    x: month
+    y: value
+    color: stage
+    style:
+      stack: zero
+      axis_y:
+        labels:
+          format: integer
+
+  backlog_age_bar:
+    title: Pending Backlog by Age
+    notes: How long today's "sent, never completed" documents have been waiting.
+    query: backlog_age
+    type: bar
+    x: age_bucket
+    y: pending_count
+    sort:
+      by: sort_order
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  monthly_detail_table:
+    title: Monthly Lifecycle Detail
+    query: monthly_detail
+    type: table
+    style:
+      columns:
+        month:
+          format: "%b %Y"
+        created:
+          align: right
+        completed:
+          align: right
+        completion_pct:
+          label: Completion Rate
+          format: percent
+          align: right
+        cumulative_pending:
+          label: Cumulative Pending
+          align: right
+
+rows:
+  # Prose-lede opener: a one-line framing sentence sets up the "flat rate, growing
+  # pile" tension before any chart, so the preview crop leads with words + the
+  # stacked-area hero rather than a KPI strip (distinct from documents/volume's
+  # hero-first plain area).
+- text: >
+    Every month more documents are created than get completed, so even with a
+    steady completion rate, the pool of still-pending documents keeps growing.
+
+  # Above-the-fold: the non-bar stacked-area hero (the widening pending stack)
+  # plus a rail carrying the single supporting bar chart, not a second area,
+  # so the preview crop reads as hero+rail rather than a uniform pair.
+- height: 320
+  cols:
+  - width: "62%"
+    rows: [lifecycle_stacked_area]
+  - rows: [backlog_age_bar]
+
+  # Prose height-matched with the KPI cluster (no longer a separate demoted row:
+  # it duplicated these same four KPIs while leaving the prose column blank
+  # below its shorter text). The tall monthly detail table moves to its own
+  # full-width row below.
+- cols:
+  - width: "40%"
+    title: A stable rate, a growing pile
+    text: >
+      Dundersign's document volume has grown from a trickle in fall 2025 to
+      a steady multi-thousand-a-month cadence across 2026, and the
+      completion rate has held remarkably steady across that growth. But a
+      flat rate applied to a rising volume still means a rising absolute
+      count: documents currently sitting at "sent" (never completed)
+      slightly outnumber those that have completed, and that pending pile
+      has grown every month without exception. It isn't a recent
+      regression: a substantial share of today's backlog has been waiting
+      a long while, so a meaningful slice of "pending" is effectively
+      abandoned rather than in active flight.
+
+      The table below plots every month, so its first and last rows are
+      partial periods and neither rate is comparable to the months between
+      them. The opening month covers about half a month and a couple of
+      hundred documents, few enough that its rate swings on small numbers
+      (it happens to read slightly above the typical rate). The most
+      recent month is still open, so its documents have not had time to be
+      signed yet, which is why its completion rate reads low.
+
+      Documents that *do* complete come back quickly: a median of just a
+      couple of days from creation, with the mean pulled up by a longer
+      tail running out to about a month. The backlog isn't slow signing:
+      it's documents that never get signed at all.
+  - width: "60%"
+    rows:
+    - cols: [total_documents_kpi, pending_documents_kpi]
+    - cols: [completion_rate_kpi, backlog_over_1yr_kpi]
+
+- cols: [monthly_detail_table]

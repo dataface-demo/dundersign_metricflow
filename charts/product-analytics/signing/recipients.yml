@@ -1,0 +1,234 @@
+title: Recipient Signing Behavior
+notes: >
+  How document recipients move from sent to viewed to signed: split by role,
+  by how many people are on a document, and by how fast they sign once
+  they've opened it.
+
+variables:
+  date_range:
+    input: daterange
+  recipient_role:
+    input: multiselect
+    options:
+      static: [signer, approver, viewer, cc]
+
+queries:
+  kpis:
+    sql: |
+      SELECT
+        AGG(total_recipients) AS total_recipients,
+        AGG(view_rate) AS view_rate,
+        AGG(sign_rate_metric) AS sign_rate,
+        AGG(avg_hours_to_sign) AS avg_hours_to_sign
+      FROM main.document_recipients
+      WHERE
+        {{ filter_date_range('sent_at', date_range) }} AND {{ filter('recipient_role', recipient_role) }}
+
+  recipients_vs_completion:
+    sql: |
+      WITH doc_recip AS (
+        SELECT
+          document_id,
+          AGG(total_recipients) AS n_recipients
+        FROM main.document_recipients
+        WHERE
+          {{ filter_date_range('sent_at', date_range) }}
+        GROUP BY
+          1
+      )
+      SELECT
+        dr.n_recipients,
+        COUNT(*) AS n_docs,
+        ROUND(1.0 * COUNT(*) FILTER(WHERE
+          d.status = 'completed') / COUNT(*), 4) AS completion_rate
+      FROM doc_recip AS dr
+      JOIN main.documents AS d
+        ON d.id = dr.document_id
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+  role_engagement:
+    sql: |
+      SELECT
+        recipient_role,
+        'View Rate' AS metric,
+        AGG(view_rate) AS rate
+      FROM main.document_recipients
+      WHERE
+        {{ filter_date_range('sent_at', date_range) }}
+      GROUP BY
+        1
+      UNION ALL
+      SELECT
+        recipient_role,
+        'Sign Rate',
+        ROUND(1.0 * COUNT(*) FILTER(WHERE
+          NOT signed_at IS NULL) / COUNT(*), 4)
+      FROM main.document_recipients
+      WHERE
+        {{ filter_date_range('sent_at', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1,
+        2
+
+  hours_to_sign_dist:
+    sql: |
+      SELECT
+        recipient_role,
+        EXTRACT(EPOCH FROM (signed_at - viewed_at)) / 3600.0 AS hours_to_sign
+      FROM main.document_recipients
+      WHERE signed_at IS NOT NULL AND viewed_at IS NOT NULL AND signed_at >= viewed_at
+        AND recipient_role IN ('signer', 'approver')
+        AND {{ filter_date_range('sent_at', date_range) }}
+        AND {{ filter('recipient_role', recipient_role) }}
+
+  role_detail_table:
+    sql: |
+      SELECT
+        recipient_role,
+        AGG(total_recipients) AS total_recipients,
+        AGG(view_rate_metric) AS view_rate,
+        AGG(sign_rate_metric_2) AS sign_rate,
+        AGG(avg_hours_to_sign) AS avg_hours_to_sign
+      FROM main.document_recipients
+      WHERE
+        {{ filter_date_range('sent_at', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        total_recipients DESC
+
+charts:
+  total_recipients_kpi:
+    label: Total Recipients
+    query: kpis
+    type: kpi
+    value: total_recipients
+
+  view_rate_kpi:
+    label: View Rate
+    query: kpis
+    type: kpi
+    value: view_rate
+    style:
+      value:
+        format: percent
+
+  sign_rate_kpi:
+    label: Sign Rate
+    query: kpis
+    type: kpi
+    value: sign_rate
+    style:
+      value:
+        format: percent
+
+  avg_hours_kpi:
+    label: Avg Hours to Sign (once opened)
+    query: kpis
+    type: kpi
+    value: avg_hours_to_sign
+
+  recipients_vs_completion_scatter:
+    title: More Recipients, Lower Completion
+    subtitle: Completion rate by recipient count, bubble sized by document volume
+    query: recipients_vs_completion
+    type: scatter
+    x: n_recipients
+    y: completion_rate
+    size: n_docs
+    x_label: Recipients on Document
+    y_label: Completion Rate
+    style:
+      axis_y:
+        labels:
+          format: percent
+
+  role_engagement_bar:
+    title: View vs. Sign Rate by Role
+    query: role_engagement
+    type: bar
+    x: recipient_role
+    y: rate
+    color: metric
+    x_label: Role
+    y_label: Rate
+    style:
+      axis_y:
+        labels:
+          format: percent
+
+  hours_to_sign_histogram:
+    title: How Long It Takes to Sign After Opening
+    subtitle: Signers and approvers with a valid view-to-signature timestamp
+    query: hours_to_sign_dist
+    type: histogram
+    x: hours_to_sign
+    color: recipient_role
+    x_label: Hours from View to Signature
+    y_label: Recipients
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  role_detail_table:
+    title: Recipient Behavior by Role
+    query: role_detail_table
+    type: table
+    style:
+      columns:
+        recipient_role:
+          label: Role
+        total_recipients:
+          label: Recipients
+          align: right
+        view_rate:
+          label: View Rate
+          format: percent
+          align: right
+        sign_rate:
+          label: Sign Rate
+          format: percent
+          align: right
+        avg_hours_to_sign:
+          label: Avg Hours to Sign
+          format: ".1f"
+          align: right
+
+rows:
+- height: 120
+  cols: [total_recipients_kpi, view_rate_kpi, sign_rate_kpi, avg_hours_kpi]
+
+  # Above-the-fold: a non-bar bubble-scatter hero (the real headline finding:
+  # completion erodes as recipient count climbs) alongside the one moderate
+  # bar chart on the board (role engagement), so the preview crop is dense.
+- height: 320
+  cols:
+  - width: "58%"
+    rows: [recipients_vs_completion_scatter]
+  - rows: [role_engagement_bar]
+
+- cols:
+  - width: "45%"
+    title: Where recipients drop off
+    text: >
+      Of recipients sent a document, the large majority open it, and a
+      majority go on to sign: a wider gap than the overall completion
+      metric suggests, because among the recipients actually asked to
+      sign, a meaningful share opens the document and still never signs.
+      That gap is nearly identical for signers and approvers, while
+      viewers and cc'd recipients are never asked to sign by design. The
+      clearer lever is document complexity: completion falls steadily as
+      more recipients are added to the envelope. Elapsed time is real on
+      both legs: the median recipient takes about as long to open a
+      document as to sign it once opened, with a long tail dragging the
+      mean view-to-sign gap out much further.
+  - width: "55%"
+    rows: [hours_to_sign_histogram]
+
+- cols: [role_detail_table]

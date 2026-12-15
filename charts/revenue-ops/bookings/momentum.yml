@@ -1,0 +1,239 @@
+title: Bookings Momentum
+notes: >
+  Booking trajectory, not just totals: a running cumulative curve paired with
+  the month-over-month swings that built it. The final month is a partial
+  period and the first two are an unstable ramp-up base, so all three are
+  excluded from the trend below.
+
+queries:
+  monthly_bookings:
+    sql: |
+      WITH monthly AS (
+        SELECT
+          DATE_TRUNC('MONTH', date) AS month,
+          AGG(won) AS bookings
+        FROM main_serving.daily_metrics
+        WHERE
+          date >= (
+            SELECT
+              DATE_TRUNC('MONTH', MIN(date)) + INTERVAL '2' MONTH
+            FROM main_serving.daily_metrics
+          )
+          AND date < (
+            SELECT
+              DATE_TRUNC('MONTH', MAX(date))
+            FROM main_serving.daily_metrics
+          )
+        GROUP BY
+          1
+      )
+      SELECT
+        month,
+        bookings,
+        SUM(bookings) OVER (ORDER BY month) AS cumulative_bookings,
+        bookings - LAG(bookings) OVER (ORDER BY month) AS mom_delta,
+        (
+          bookings - LAG(bookings) OVER (ORDER BY month)
+        ) / NULLIF(LAG(bookings) OVER (ORDER BY month), 0) AS mom_growth_pct,
+        CASE
+          WHEN bookings - LAG(bookings) OVER (ORDER BY month) IS NULL
+          THEN NULL
+          WHEN bookings - LAG(bookings) OVER (ORDER BY month) >= 0
+          THEN 'Growth'
+          ELSE 'Decline'
+        END AS direction
+      FROM monthly
+      ORDER BY
+        month
+
+  momentum_kpis:
+    sql: |
+      WITH monthly AS (
+        SELECT
+          DATE_TRUNC('MONTH', date) AS month,
+          AGG(won) AS bookings
+        FROM main_serving.daily_metrics
+        WHERE
+          date >= (
+            SELECT
+              DATE_TRUNC('MONTH', MIN(date)) + INTERVAL '2' MONTH
+            FROM main_serving.daily_metrics
+          )
+          AND date < (
+            SELECT
+              DATE_TRUNC('MONTH', MAX(date))
+            FROM main_serving.daily_metrics
+          )
+        GROUP BY
+          1
+      ), windowed AS (
+        SELECT
+          month,
+          bookings,
+          bookings - LAG(bookings) OVER (ORDER BY month) AS mom_delta,
+          (
+            bookings - LAG(bookings) OVER (ORDER BY month)
+          ) / NULLIF(LAG(bookings) OVER (ORDER BY month), 0) AS mom_growth_pct
+        FROM monthly
+      )
+      SELECT
+        (
+          SELECT
+            SUM(bookings)
+          FROM monthly
+        ) AS total_bookings,
+        (
+          SELECT
+            bookings
+          FROM windowed
+          ORDER BY
+            month DESC
+          LIMIT 1
+        ) AS latest_bookings,
+        (
+          SELECT
+            mom_delta
+          FROM windowed
+          ORDER BY
+            month DESC
+          LIMIT 1
+        ) AS latest_mom_delta,
+        (
+          SELECT
+            mom_growth_pct
+          FROM windowed
+          ORDER BY
+            month DESC
+          LIMIT 1
+        ) AS latest_mom_growth_pct,
+        (
+          SELECT
+            AVG(mom_growth_pct)
+          FROM windowed
+        ) AS avg_mom_growth_pct
+
+charts:
+  total_bookings_kpi:
+    type: kpi
+    query: momentum_kpis
+    label: Cumulative Bookings
+    value: total_bookings
+    style:
+      value:
+        format: currency_whole
+
+  latest_bookings_kpi:
+    type: kpi
+    query: momentum_kpis
+    label: Latest Complete Month
+    value: latest_bookings
+    style:
+      value:
+        format: currency_whole
+      support:
+        format: delta
+    support:
+      value: latest_mom_delta
+      label: vs prior month
+
+  latest_growth_kpi:
+    type: kpi
+    query: momentum_kpis
+    label: Latest MoM Growth
+    value: latest_mom_growth_pct
+    style:
+      value:
+        format: percent
+
+  avg_growth_kpi:
+    type: kpi
+    query: momentum_kpis
+    label: Avg Monthly Growth
+    value: avg_mom_growth_pct
+    style:
+      value:
+        format: percent
+
+  cumulative_bookings_area:
+    title: Cumulative Bookings
+    notes: "Running total of won business: the trajectory, not the noise."
+    query: monthly_bookings
+    type: area
+    x: month
+    y: cumulative_bookings
+    y_label: Cumulative Bookings ($)
+    style:
+      axis_y:
+        labels:
+          format: integer
+
+  mom_growth_bars:
+    title: Month-over-Month Growth
+    notes: "Signed swings underneath the curve above: acceleration and pullback."
+    query: monthly_bookings
+    type: bar
+    x: month
+    y: mom_growth_pct
+    style:
+      stack: zero
+      axis_y:
+        labels:
+          format: percent
+
+  momentum_callout:
+    type: callout
+    style:
+      tone: warning
+    title: A choppy plateau, not a growth story
+    message: >
+      Five of the eight month-over-month comparisons were negative, the
+      average swing sits slightly below zero, at about -2%, and bookings end the
+      window below where they started. The biggest moves are a sharp jump
+      in December followed by steep falls in January and July, and the
+      line gives each gain back rather than building on it. Cumulative bookings
+      over the period were built on comparable-sized ups and downs rather than
+      a steady ramp.
+
+  monthly_detail_table:
+    title: Monthly Bookings Detail
+    query: monthly_bookings
+    type: table
+    style:
+      columns:
+        bookings:
+          format: currency_whole
+          align: right
+        mom_delta:
+          label: MoM Δ
+          format: currency_whole
+          align: right
+        mom_growth_pct:
+          label: MoM Growth
+          format: percent
+          align: right
+        cumulative_bookings:
+          label: Cumulative
+          format: currency_whole
+          align: right
+
+        direction:
+          visible: false
+rows:
+- height: 120
+  cols:
+  - total_bookings_kpi
+  - latest_bookings_kpi
+  - latest_growth_kpi
+  - avg_growth_kpi
+
+  # Top third, the dense and interesting part: cumulative curve as hero,
+  # signed MoM bars as the rail beside it (asymmetric, not uniform 2-across).
+- height: 360
+  cols:
+  - width: "60%"
+    rows: [cumulative_bookings_area]
+  - rows: [mom_growth_bars]
+
+- cols: [momentum_callout]
+
+- cols: [monthly_detail_table]

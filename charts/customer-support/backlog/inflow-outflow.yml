@@ -1,0 +1,270 @@
+title: Backlog Inflow vs Outflow
+notes: >
+  Monthly and weekly ticket creation against solving, and the backlog those two
+  lines leave behind: the flow view underneath the aging and SLA boards.
+
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  solved:
+    notes: One row per currently solved ticket, stamped with its final solve; an earlier solve that was
+      reopened does not count.
+    sql: |
+      SELECT e.ticket_id, MAX(e.valid_starting_at) AS solved_at
+      FROM main.ticket_events e
+      JOIN main.tickets t ON t.id = e.ticket_id
+      WHERE e.field_name = 'status'
+        AND e.value = 'solved'
+        AND t.status = 'solved'
+      GROUP BY 1
+
+  flow_events:
+    notes: One row per ticket creation and one per final solve.
+    sql: |
+      SELECT created_at AS ts, 'Created' AS series FROM main.tickets
+      UNION ALL
+      SELECT solved_at, 'Solved' FROM {{ queries.solved }}
+
+  monthly_flow:
+    notes: Every month's created and solved counts over the whole history, unfiltered.
+    sql: |
+      SELECT
+        CAST(date_trunc('month', ts) AS DATE) AS month,
+        COUNT(CASE WHEN series = 'Created' THEN 1 END) AS created,
+        COUNT(CASE WHEN series = 'Solved' THEN 1 END) AS solved
+      FROM {{ queries.flow_events }}
+      GROUP BY 1
+
+  kpis:
+    sql: |
+      SELECT
+        COUNT(CASE WHEN series = 'Created' THEN 1 END) AS total_created,
+        COUNT(CASE WHEN series = 'Solved' THEN 1 END) AS total_solved,
+        COUNT(CASE WHEN series = 'Created' THEN 1 END)
+          - COUNT(CASE WHEN series = 'Solved' THEN 1 END) AS backlog_change,
+        COUNT(CASE WHEN series = 'Solved' THEN 1 END) * 1.0
+          / NULLIF(COUNT(CASE WHEN series = 'Created' THEN 1 END), 0) AS solved_per_created
+      FROM {{ queries.flow_events }}
+      WHERE {{ filter_date_range('ts', date_range) }}
+
+  monthly_flow_melted:
+    notes: Monthly created and solved ticket counts, long format for a two-series line chart.
+    sql: |
+      -- Filter the truncated month after aggregating: a rolling date_range must not leave a partial boundary month.
+      SELECT month, series, value
+      FROM (
+        SELECT month, 'Created' AS series, created AS value FROM {{ queries.monthly_flow }}
+        UNION ALL
+        SELECT month, 'Solved' AS series, solved AS value FROM {{ queries.monthly_flow }}
+      ) melted
+      WHERE month > (SELECT MIN(month) FROM {{ queries.monthly_flow }})
+        AND month < (SELECT MAX(month) FROM {{ queries.monthly_flow }})
+        AND {{ filter_date_range('month', date_range) }}
+      ORDER BY 1, 2
+
+  net_backlog_monthly:
+    sql: |
+      WITH cumulative AS (
+        SELECT
+          month,
+          SUM(created - solved) OVER (ORDER BY month ROWS UNBOUNDED PRECEDING) AS net_backlog
+        FROM {{ queries.monthly_flow }}
+      )
+      -- date_range filters the displayed months in the final SELECT, not the
+      -- monthly CTE: the running backlog sums over full history.
+      SELECT month, net_backlog
+      FROM cumulative
+      WHERE {{ filter_date_range('month', date_range) }}
+      ORDER BY month
+
+  weekly_flow_melted:
+    notes: The same created-vs-solved split resolved to weekly buckets, showing the finer cadence the monthly
+      view smooths over.
+    sql: |
+      SELECT CAST(date_trunc('week', ts) AS DATE) AS week, series, COUNT(*) AS value
+      FROM {{ queries.flow_events }}
+      WHERE {{ filter_date_range('ts', date_range) }}
+      GROUP BY 1, 2
+      ORDER BY 1, 2
+
+  solved_fast_monthly:
+    notes: Share of each month's tickets that were solved within three days of opening; tickets not yet solved
+      count against the month; tickets from before the first agent are excluded.
+    sql: |
+      WITH monthly AS (
+        SELECT
+          CAST(date_trunc('month', t.created_at) AS DATE) AS month,
+          COUNT(*) AS tickets,
+          COUNT(CASE WHEN date_diff('hour', t.created_at, solved.solved_at) <= 72 THEN 1 END) AS solved_fast
+        FROM main.tickets t
+        LEFT JOIN {{ queries.solved }} ON solved.ticket_id = t.id
+        WHERE NULLIF(t.assignee_id, '') IS NOT NULL
+        GROUP BY 1
+      )
+      SELECT month, solved_fast * 1.0 / tickets AS share_solved_in_3_days
+      FROM monthly
+      WHERE month > (SELECT MIN(month) FROM monthly)
+        AND month < (SELECT MAX(month) FROM monthly)
+        AND {{ filter_date_range('month', date_range) }}
+      ORDER BY month
+
+  monthly_detail:
+    sql: |
+      WITH cumulative AS (
+        SELECT
+          month,
+          created,
+          solved,
+          created - solved AS net_change,
+          SUM(created - solved) OVER (ORDER BY month ROWS UNBOUNDED PRECEDING) AS cumulative_backlog
+        FROM {{ queries.monthly_flow }}
+      )
+      -- date_range filters the displayed months in the final SELECT, not the
+      -- monthly CTE: cumulative_backlog sums over full history.
+      SELECT month, created, solved, net_change, cumulative_backlog
+      FROM cumulative
+      WHERE {{ filter_date_range('month', date_range) }}
+      ORDER BY month
+
+  flow_summary:
+    notes: Whole-history figures for the prose, and how the tickets nobody was assigned to were closed.
+    sql: |
+      WITH cumulative AS (
+        SELECT
+          month,
+          SUM(created - solved) OVER (ORDER BY month ROWS UNBOUNDED PRECEDING) AS backlog
+        FROM {{ queries.monthly_flow }}
+      ),
+      unassigned AS (
+        SELECT
+          COUNT(*) AS tickets,
+          MEDIAN(date_diff('day', CAST(t.created_at AS DATE), CAST(solved.solved_at AS DATE))) AS median_days_to_close
+        FROM main.tickets t
+        JOIN {{ queries.solved }} ON solved.ticket_id = t.id
+        WHERE NULLIF(t.assignee_id, '') IS NULL
+      )
+      SELECT
+        (SELECT month FROM cumulative ORDER BY backlog DESC LIMIT 1) AS peak_month,
+        (SELECT MAX(backlog) FROM cumulative) AS peak_backlog,
+        (SELECT backlog FROM cumulative ORDER BY month DESC LIMIT 1) AS latest_backlog,
+        (SELECT MIN(created_at) FROM main.tickets WHERE NULLIF(assignee_id, '') IS NOT NULL) AS first_assigned_at,
+        unassigned.tickets AS unassigned_tickets,
+        unassigned.median_days_to_close AS unassigned_median_days
+      FROM unassigned
+
+charts:
+  k_total_created:
+    label: Tickets created
+    query: kpis
+    type: kpi
+    value: total_created
+
+  k_total_solved:
+    label: Tickets solved
+    query: kpis
+    type: kpi
+    value: total_solved
+
+  k_backlog_change:
+    label: Backlog change
+    query: kpis
+    type: kpi
+    value: backlog_change
+
+  k_solved_per_created:
+    label: Solved per ticket created
+    query: kpis
+    type: kpi
+    value: solved_per_created
+    style:
+      value:
+        format: percent_whole
+
+  monthly_flow_area:
+    title: Monthly ticket inflow vs outflow
+    query: monthly_flow_melted
+    type: line
+    x: month
+    y: value
+    color: series
+
+  net_backlog_area:
+    title: Backlog at month end
+    query: net_backlog_monthly
+    type: area
+    x: month
+    y: net_backlog
+
+  weekly_flow_area:
+    title: "Weekly cadence: created vs solved"
+    notes: The finer weekly cadence beneath the monthly view above.
+    query: weekly_flow_melted
+    type: line
+    x: week
+    y: value
+    color: series
+
+  solved_fast_line:
+    title: Solved within 3 days, by month opened
+    query: solved_fast_monthly
+    type: line
+    x: month
+    y: share_solved_in_3_days
+    style:
+      axis_y:
+        labels:
+          format: percent_whole
+
+  monthly_detail_table:
+    title: Monthly flow detail
+    query: monthly_detail
+    type: table
+    style:
+      columns:
+        month:
+          format: "%b %Y"
+        created:
+          align: right
+        solved:
+          align: right
+        net_change:
+          align: right
+        cumulative_backlog:
+          label: Backlog at month end
+          align: right
+
+
+rows:
+- height: 320
+  cols:
+  - width: "60%"
+    rows: [monthly_flow_area]
+  - rows: [net_backlog_area]
+
+- height: 104
+  cols: [k_total_created, k_total_solved, k_backlog_change, k_solved_per_created]
+
+- weekly_flow_area
+
+- cols:
+  - width: "45%"
+    title: Solving keeps pace with intake
+    text: >
+      The queue moves through the full ticket lifecycle (new, open, pending, solved), so
+      "backlog" here means tickets created but not yet finally solved; a ticket solved and
+      later reopened counts as open again until its last solve. The first
+      **{{ queries.flow_summary.one.unassigned_tickets | format(',') }}** tickets were never
+      assigned: the desk had no agent until **{{ queries.flow_summary.one.first_assigned_at | format('%B %-d, %Y')
+      }}**,
+      and automation closed them a median **{{ queries.flow_summary.one.unassigned_median_days | format('.0f') }}
+      days**
+      after opening, which let the backlog build to **{{ queries.flow_summary.one.peak_backlog | format(',') }}**
+      by {{ queries.flow_summary.one.peak_month | format('%B %Y') }}. Once agents worked the queue, solving matched
+      intake
+      month after month and the backlog now sits at **{{ queries.flow_summary.one.latest_backlog | format(',') }}**
+      tickets.
+  - solved_fast_line
+
+- cols: [monthly_detail_table]

@@ -1,0 +1,11 @@
+server:
+  port: 19427
+
+sources:
+  db:
+    type: duckdb
+    path: dundersign.duckdb
+    metricflow:
+      path: semantics
+      required: true
+locked_schema_version: preview

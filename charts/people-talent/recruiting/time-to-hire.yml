@@ -1,0 +1,171 @@
+title: Time to Hire
+notes: "How long it takes Dundersign to close a req: the distribution, the department split, and the trend by quarter."
+
+variables:
+  date_range:
+    label: Applied
+    input: daterange
+
+  # Clicking a Department cell in the table below filters it to that department.
+  department:
+    input: multiselect
+    options:
+      query: department_options
+      column: department
+
+queries:
+  department_options:
+    sql: |
+      SELECT DISTINCT name AS department
+      FROM main.departments
+      ORDER BY 1
+
+  kpis:
+    sql: |
+      SELECT
+        median(date_diff('day', a.applied_at, h.updated_at)) AS median_days,
+        min(date_diff('day', a.applied_at, h.updated_at)) AS fastest_days,
+        max(date_diff('day', a.applied_at, h.updated_at)) AS slowest_days,
+        count(*) AS hires
+      FROM main.applications a
+      JOIN main.application_stages h
+        ON h.application_id = a.id AND h.new_status = 'hired'
+      WHERE {{ filter_date_range('a.applied_at', date_range) }}
+
+  distribution:
+    sql: |
+      SELECT
+        date_diff('day', a.applied_at, h.updated_at) AS days_to_hire,
+        count(*) AS hires
+      FROM main.applications a
+      JOIN main.application_stages h
+        ON h.application_id = a.id AND h.new_status = 'hired'
+      WHERE {{ filter_date_range('a.applied_at', date_range) }}
+      GROUP BY 1
+      ORDER BY 1
+
+  by_dept:
+    sql: |
+      SELECT
+        d.name AS department,
+        count(*) AS hires,
+        round(median(date_diff('day', a.applied_at, h.updated_at))) AS median_days,
+        round(avg(date_diff('day', a.applied_at, h.updated_at))) AS avg_days
+      FROM main.applications a
+      JOIN main.application_stages h
+        ON h.application_id = a.id AND h.new_status = 'hired'
+      JOIN main.job_stages js ON a.current_stage_id = js.id
+      JOIN main.job_departments jd ON js.job_id = jd.job_id
+      JOIN main.departments d ON jd.department_id = d.id
+      WHERE {{ filter_date_range('a.applied_at', date_range) }}
+        AND {{ filter('d.name', department) }}
+      GROUP BY 1
+      ORDER BY median_days DESC
+
+  by_quarter:
+    sql: |
+      SELECT
+        date_trunc('quarter', a.applied_at) AS quarter,
+        round(median(date_diff('day', a.applied_at, h.updated_at)), 1) AS median_days,
+        count(*) AS hires
+      FROM main.applications a
+      JOIN main.application_stages h
+        ON h.application_id = a.id AND h.new_status = 'hired'
+      WHERE {{ filter_date_range('a.applied_at', date_range) }}
+      GROUP BY 1
+      ORDER BY 1
+
+charts:
+  median_kpi:
+    label: Median Days to Hire
+    query: kpis
+    type: kpi
+    value: median_days
+    style:
+      value:
+        format: integer
+
+  fastest_kpi:
+    label: Fastest Hire (days)
+    query: kpis
+    type: kpi
+    value: fastest_days
+    style:
+      value:
+        format: integer
+
+  slowest_kpi:
+    label: Slowest Hire (days)
+    query: kpis
+    type: kpi
+    value: slowest_days
+    style:
+      value:
+        format: integer
+
+  hires_kpi:
+    label: Hires (Trailing)
+    query: kpis
+    type: kpi
+    value: hires
+    style:
+      value:
+        format: integer
+
+  distribution_hist:
+    title: Time to Hire Distribution (Days from Application to Offer)
+    query: distribution
+    type: bar
+    x: days_to_hire
+    y: hires
+
+  dept_table:
+    title: Time to Hire by Department
+    query: by_dept
+    type: table
+    style:
+      columns:
+        hires:
+          align: right
+        median_days:
+          label: Median (days)
+          align: right
+          format: integer
+        avg_days:
+          label: Avg (days)
+          align: right
+          format: integer
+
+  quarter_trend:
+    title: Median Time to Hire by Quarter
+    query: by_quarter
+    type: line
+    x: quarter
+    y: median_days
+
+rows:
+- cols:
+  - width: "45%"
+    text: >
+      Across all hires, the median time from application to offer is short,
+      landing in a tight single-digit-day range with a modest tail out to
+      about a week and a half; see the KPI tiles for the exact spread. Roughly
+      four in five hires close within a week, with a longer tail for the rest.
+      The three higher-volume departments (**Engineering**, **Marketing** and
+      **Sales**) land within a day of each other, so volume buys no speed
+      here. **Engineering** and **Marketing** post the fastest median and
+      **Finance** the slowest, but Finance rests on a single hire and should
+      not be read as a department pattern. By quarter,
+      time-to-hire has held steady with no sustained direction.
+  - cols: [median_kpi, fastest_kpi, slowest_kpi, hires_kpi]
+
+  # Prose lede (above) already frames the story; the distribution hero
+  # follows directly, no separate KPI strip between lede and hero (the
+  # KPIs now ride beside the lede text).
+- height: 280
+  cols: [distribution_hist]
+
+- cols:
+  - width: "55%"
+    rows: [dept_table]
+  - rows: [quarter_trend]

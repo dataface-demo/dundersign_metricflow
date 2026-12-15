@@ -1,0 +1,1285 @@
+schema_version: v1
+bundle: dundersign
+dialect: duckdb
+datasets:
+- name: main.accounts
+  description: Dundersign accounts from the dbt canonical layer.
+  source:
+    location: dundersign.main.accounts
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: name
+      datatype: VARCHAR
+    - name: website
+      datatype: VARCHAR
+    - name: industry
+      datatype: VARCHAR
+    - name: account_type
+      datatype: VARCHAR
+    - name: account_source
+      datatype: VARCHAR
+    - name: annual_revenue
+      datatype: DECIMAL(28,6)
+    - name: number_of_employees
+      datatype: INTEGER
+    - name: billing_city
+      datatype: VARCHAR
+    - name: billing_state
+      datatype: VARCHAR
+    - name: billing_country
+      datatype: VARCHAR
+    - name: employee_id
+      datatype: VARCHAR
+  key:
+  - id
+- name: main.application_stages
+  description: Dundersign application stages from the dbt canonical layer.
+  source:
+    location: dundersign.main.application_stages
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: application_id
+      datatype: VARCHAR
+    - name: new_stage_id
+      datatype: VARCHAR
+    - name: new_status
+      datatype: VARCHAR
+    - name: updated_at
+      datatype: TIMESTAMP
+  key:
+  - id
+- name: main.applications
+  description: Dundersign applications from the dbt canonical layer.
+  source:
+    location: dundersign.main.applications
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: candidate_id
+      datatype: VARCHAR
+    - name: current_stage_id
+      datatype: VARCHAR
+    - name: source_id
+      datatype: VARCHAR
+    - name: recruiter_employee_id
+      datatype: VARCHAR
+    - name: coordinator_employee_id
+      datatype: VARCHAR
+    - name: status
+      datatype: VARCHAR
+    - name: is_prospect
+      datatype: BOOLEAN
+    - name: location_address
+      datatype: VARCHAR
+    - name: applied_at
+      datatype: TIMESTAMP
+    - name: last_activity_at
+      datatype: TIMESTAMP
+    - name: rejected_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: m
+    description: M.
+    expr: COUNT(*)
+- name: main.candidates
+  description: Dundersign candidates from the dbt canonical layer.
+  source:
+    location: dundersign.main.candidates
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: first_name
+      datatype: VARCHAR
+    - name: last_name
+      datatype: VARCHAR
+    - name: title
+      datatype: VARCHAR
+    - name: company
+      datatype: VARCHAR
+    - name: is_private
+      datatype: BOOLEAN
+    - name: created_at
+      datatype: TIMESTAMP
+    - name: last_activity_at
+      datatype: TIMESTAMP
+    - name: updated_at
+      datatype: TIMESTAMP
+  key:
+  - id
+- name: main.departments
+  description: Dundersign departments from the dbt canonical layer.
+  source:
+    location: dundersign.main.departments
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: external_id
+      datatype: VARCHAR
+    - name: name
+      datatype: VARCHAR
+    - name: parent_id
+      datatype: VARCHAR
+  key:
+  - id
+- name: main.document_recipients
+  description: Dundersign document recipients from the dbt canonical layer.
+  source:
+    location: dundersign.main.document_recipients
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: document_id
+      datatype: VARCHAR
+    - name: recipient_email
+      datatype: VARCHAR
+    - name: recipient_name
+      datatype: VARCHAR
+    - name: recipient_role
+      datatype: VARCHAR
+    - name: signing_order
+      datatype: BIGINT
+    - name: status
+      datatype: VARCHAR
+    - name: reminder_count
+      datatype: BIGINT
+    - name: sent_at
+      datatype: TIMESTAMP
+    - name: viewed_at
+      datatype: TIMESTAMP
+    - name: signed_at
+      datatype: TIMESTAMP
+    - name: declined_at
+      datatype: TIMESTAMP
+    - name: declined_reason
+      datatype: VARCHAR
+    - name: _fivetran_synced
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: recipient_count
+    description: Recipient count.
+    expr: COUNT(*) FILTER(WHERE NOT sent_at IS NULL)
+  - name: total_recipients
+    description: Total recipients.
+    expr: COUNT(*)
+  - name: sign_rate
+    description: Sign rate.
+    expr: ROUND(1.0 * COUNT(*) FILTER(WHERE status = 'signed') / NULLIF(COUNT(*), 0), 4)
+  - name: view_rate
+    description: View rate.
+    expr: ROUND(1.0 * COUNT(*) FILTER(WHERE NOT viewed_at IS NULL) / COUNT(*), 4)
+  - name: sign_rate_metric
+    description: Sign rate metric.
+    expr: ROUND(1.0 * COUNT(*) FILTER(WHERE NOT signed_at IS NULL) / COUNT(*), 4)
+  - name: avg_hours_to_sign
+    description: Avg hours to sign.
+    expr: ROUND(AVG(EXTRACT(EPOCH FROM (signed_at - viewed_at)) / 3600.0) FILTER(WHERE NOT signed_at IS NULL
+      AND NOT viewed_at IS NULL AND signed_at >= viewed_at), 1)
+  - name: view_rate_metric
+    description: View rate metric.
+    expr: 1.0 * COUNT(*) FILTER(WHERE NOT viewed_at IS NULL) / COUNT(*)
+  - name: sign_rate_metric_2
+    description: Sign rate metric 2.
+    expr: 1.0 * COUNT(*) FILTER(WHERE NOT signed_at IS NULL) / COUNT(*)
+- name: main.documents
+  description: Dundersign documents from the dbt canonical layer.
+  source:
+    location: dundersign.main.documents
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: owner_user_id
+      datatype: VARCHAR
+    - name: team_id
+      datatype: VARCHAR
+    - name: template_id
+      datatype: VARCHAR
+    - name: title
+      datatype: VARCHAR
+    - name: status
+      datatype: VARCHAR
+    - name: page_count
+      datatype: BIGINT
+    - name: file_size_bytes
+      datatype: BIGINT
+    - name: created_at
+      datatype: TIMESTAMP
+    - name: updated_at
+      datatype: TIMESTAMP
+    - name: sent_at
+      datatype: TIMESTAMP
+    - name: completed_at
+      datatype: TIMESTAMP
+    - name: expires_at
+      datatype: TIMESTAMP
+    - name: voided_at
+      datatype: TIMESTAMP
+    - name: voided_reason
+      datatype: VARCHAR
+    - name: _fivetran_synced
+      datatype: TIMESTAMP
+    - name: days_to_complete
+      datatype: BIGINT
+  key:
+  - id
+  calculations:
+  - name: total_documents
+    description: Total documents.
+    expr: COUNT(*)
+  - name: pending_documents
+    description: Pending documents.
+    expr: COUNT(*) FILTER(WHERE status = 'sent')
+  - name: completion_rate
+    description: Completion rate.
+    expr: ROUND(1.0 * COUNT(*) FILTER(WHERE status = 'completed') / NULLIF(COUNT(*), 0), 4)
+  - name: completed
+    description: Completed.
+    expr: COUNT(*) FILTER(WHERE status = 'completed')
+  - name: template_count
+    description: Template count.
+    expr: COUNT(DISTINCT title)
+  - name: avg_pages
+    description: Avg pages.
+    expr: ROUND(AVG(page_count), 1)
+  - name: completion_rate_metric
+    description: Completion rate metric.
+    expr: 1.0 * COUNT(*) FILTER(WHERE status = 'completed') / NULLIF(COUNT(*), 0)
+  - name: avg_pages_metric
+    description: Avg pages metric.
+    expr: ROUND(AVG(page_count), 2)
+- name: main.employees
+  description: Dundersign employees from the dbt canonical layer.
+  source:
+    location: dundersign.main.employees
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: worker_code
+      datatype: VARCHAR
+    - name: universal_id
+      datatype: VARCHAR
+    - name: user_id
+      datatype: VARCHAR
+    - name: home_country
+      datatype: VARCHAR
+    - name: first_name
+      datatype: VARCHAR
+    - name: last_name
+      datatype: VARCHAR
+    - name: email_address
+      datatype: VARCHAR
+    - name: primary_email_code
+      datatype: VARCHAR
+    - name: position_id
+      datatype: VARCHAR
+    - name: business_title
+      datatype: VARCHAR
+    - name: employee_type
+      datatype: VARCHAR
+    - name: scheduled_weekly_hours
+      datatype: DOUBLE
+    - name: full_time_equivalent_percentage
+      datatype: DOUBLE
+    - name: pay_rate
+      datatype: DOUBLE
+    - name: pay_rate_type
+      datatype: VARCHAR
+    - name: frequency
+      datatype: VARCHAR
+    - name: job_title
+      datatype: VARCHAR
+    - name: department
+      datatype: VARCHAR
+    - name: is_active
+      datatype: BOOLEAN
+    - name: hired_at
+      datatype: TIMESTAMP
+    - name: terminated_at
+      datatype: TIMESTAMP
+    - name: original_hired_at
+      datatype: TIMESTAMP
+    - name: first_day_of_work_at
+      datatype: TIMESTAMP
+    - name: is_rehire
+      datatype: BOOLEAN
+    - name: is_retired
+      datatype: BOOLEAN
+    - name: salesforce_user_id
+      datatype: VARCHAR
+    - name: zendesk_user_id
+      datatype: VARCHAR
+    - name: hubspot_owner_id
+      datatype: BIGINT
+    - name: greenhouse_user_id
+      datatype: VARCHAR
+    - name: _fivetran_synced
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: agents_on_record
+    description: Agents on record.
+    expr: COUNT(DISTINCT zendesk_user_id)
+  - name: headcount
+    description: Headcount.
+    expr: COUNT(*)
+  - name: avg_pay
+    description: Avg pay.
+    expr: ROUND(AVG(pay_rate))
+  - name: total_pay
+    description: Total pay.
+    expr: ROUND(SUM(pay_rate))
+  - name: median_pay
+    description: Median pay.
+    expr: MEDIAN(pay_rate)
+  - name: avg_pay_metric
+    description: Avg pay metric.
+    expr: AVG(pay_rate)
+  - name: pay_spread
+    description: Pay spread.
+    expr: MAX(pay_rate) - MIN(pay_rate)
+- name: main.invoice_line_items
+  description: Dundersign invoice line items from the dbt canonical layer.
+  source:
+    location: dundersign.main.invoice_line_items
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: invoice_id
+      datatype: VARCHAR
+    - name: subscription_id
+      datatype: VARCHAR
+    - name: price_id
+      datatype: VARCHAR
+    - name: amount
+      datatype: DOUBLE
+    - name: currency
+      datatype: VARCHAR
+    - name: description
+      datatype: VARCHAR
+    - name: quantity
+      datatype: BIGINT
+    - name: type
+      datatype: VARCHAR
+    - name: is_discountable
+      datatype: BOOLEAN
+    - name: proration
+      datatype: BOOLEAN
+  key:
+  - id
+- name: main.invoices
+  description: Dundersign invoices from the dbt canonical layer.
+  source:
+    location: dundersign.main.invoices
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: customer_id
+      datatype: VARCHAR
+    - name: person_id
+      datatype: VARCHAR
+    - name: account_id
+      datatype: VARCHAR
+    - name: subscription_id
+      datatype: VARCHAR
+    - name: charge_id
+      datatype: VARCHAR
+    - name: status
+      datatype: VARCHAR
+    - name: billing_reason
+      datatype: VARCHAR
+    - name: number
+      datatype: VARCHAR
+    - name: amount_due
+      datatype: DOUBLE
+    - name: amount_paid
+      datatype: DOUBLE
+    - name: amount_remaining
+      datatype: DOUBLE
+    - name: subtotal
+      datatype: DOUBLE
+    - name: tax
+      datatype: DOUBLE
+    - name: total
+      datatype: DOUBLE
+    - name: currency
+      datatype: VARCHAR
+    - name: is_paid
+      datatype: BOOLEAN
+    - name: attempt_count
+      datatype: BIGINT
+    - name: auto_advance
+      datatype: BOOLEAN
+    - name: description
+      datatype: VARCHAR
+    - name: created_at
+      datatype: TIMESTAMP
+    - name: due_at
+      datatype: TIMESTAMP
+    - name: period_start_at
+      datatype: TIMESTAMP
+    - name: period_end_at
+      datatype: TIMESTAMP
+    - name: finalized_at
+      datatype: TIMESTAMP
+    - name: paid_at
+      datatype: TIMESTAMP
+  key:
+  - id
+- name: main.job_departments
+  description: Dundersign job departments from the dbt canonical layer.
+  source:
+    location: dundersign.main.job_departments
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: department_id
+      datatype: VARCHAR
+    - name: job_id
+      datatype: VARCHAR
+  key:
+  - id
+- name: main.job_profiles
+  description: Dundersign job profiles from the dbt canonical layer.
+  source:
+    location: dundersign.main.job_profiles
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: title
+      datatype: VARCHAR
+    - name: description
+      datatype: VARCHAR
+    - name: summary
+      datatype: VARCHAR
+    - name: job_profile_code
+      datatype: VARCHAR
+    - name: level
+      datatype: VARCHAR
+    - name: management_level
+      datatype: VARCHAR
+    - name: effective_at
+      datatype: TIMESTAMP
+    - name: is_inactive
+      datatype: BOOLEAN
+    - name: is_critical_job
+      datatype: BOOLEAN
+    - name: difficulty_to_fill
+      datatype: VARCHAR
+    - name: department
+      datatype: VARCHAR
+    - name: _fivetran_synced
+      datatype: TIMESTAMP
+  key:
+  - id
+- name: main.job_stages
+  description: Dundersign job stages from the dbt canonical layer.
+  source:
+    location: dundersign.main.job_stages
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: job_id
+      datatype: VARCHAR
+    - name: name
+      datatype: VARCHAR
+    - name: created_at
+      datatype: TIMESTAMP
+    - name: updated_at
+      datatype: TIMESTAMP
+  key:
+  - id
+- name: main.jobs
+  description: Dundersign jobs from the dbt canonical layer.
+  source:
+    location: dundersign.main.jobs
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: name
+      datatype: VARCHAR
+    - name: requisition_id
+      datatype: VARCHAR
+    - name: status
+      datatype: VARCHAR
+    - name: is_confidential
+      datatype: BOOLEAN
+    - name: notes
+      datatype: VARCHAR
+    - name: created_at
+      datatype: TIMESTAMP
+    - name: updated_at
+      datatype: TIMESTAMP
+    - name: closed_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: reqs_opened
+    description: Reqs opened.
+    expr: COUNT(*)
+- name: main.leads
+  description: Dundersign leads from the dbt canonical layer.
+  source:
+    location: dundersign.main.leads
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: first_name
+      datatype: VARCHAR
+    - name: last_name
+      datatype: VARCHAR
+    - name: company
+      datatype: VARCHAR
+    - name: email
+      datatype: VARCHAR
+    - name: industry
+      datatype: VARCHAR
+    - name: annual_revenue
+      datatype: DECIMAL(28,6)
+    - name: number_of_employees
+      datatype: INTEGER
+    - name: person_id
+      datatype: VARCHAR
+    - name: owner_id
+      datatype: VARCHAR
+    - name: lead_source
+      datatype: VARCHAR
+    - name: status
+      datatype: VARCHAR
+    - name: is_converted
+      datatype: BOOLEAN
+    - name: converted_account_id
+      datatype: VARCHAR
+    - name: converted_contact_id
+      datatype: VARCHAR
+    - name: converted_opportunity_id
+      datatype: VARCHAR
+    - name: created_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: lead_count
+    description: Lead count.
+    expr: COUNT(*)
+  - name: total_addressable
+    description: Total addressable.
+    expr: SUM(annual_revenue)
+  - name: avg_revenue
+    description: Avg revenue.
+    expr: ROUND(AVG(annual_revenue))
+  - name: avg_employees
+    description: Avg employees.
+    expr: ROUND(AVG(number_of_employees))
+  - name: industries
+    description: Industries.
+    expr: COUNT(DISTINCT industry)
+- name: main.opportunities
+  description: Dundersign opportunities from the dbt canonical layer.
+  source:
+    location: dundersign.main.opportunities
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: account_id
+      datatype: VARCHAR
+    - name: owner_id
+      datatype: VARCHAR
+    - name: owner_name
+      datatype: VARCHAR
+    - name: campaign_id
+      datatype: VARCHAR
+    - name: name
+      datatype: VARCHAR
+    - name: description
+      datatype: VARCHAR
+    - name: opportunity_type
+      datatype: VARCHAR
+    - name: stage_name
+      datatype: VARCHAR
+    - name: lead_source
+      datatype: VARCHAR
+    - name: amount
+      datatype: DECIMAL(28,6)
+    - name: expected_revenue
+      datatype: DECIMAL(28,6)
+    - name: probability
+      datatype: FLOAT
+    - name: is_closed
+      datatype: BOOLEAN
+    - name: is_won
+      datatype: BOOLEAN
+    - name: is_deleted
+      datatype: BOOLEAN
+    - name: created_at
+      datatype: TIMESTAMP
+    - name: close_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: win_rate
+    description: Win rate.
+    expr: ROUND(1.0 * COUNT(*) FILTER(WHERE is_won) / NULLIF(COUNT(*), 0), 4)
+  - name: won_cnt
+    description: Won cnt.
+    expr: COUNT(*) FILTER(WHERE is_won)
+  - name: total_cnt
+    description: Total cnt.
+    expr: COUNT(*)
+  - name: won_revenue
+    description: Won revenue.
+    expr: ROUND(SUM(amount) FILTER(WHERE is_won), 0)
+  - name: win_rate_metric
+    description: Win rate metric.
+    expr: ROUND(1.0 * COUNT(*) FILTER(WHERE is_won) / NULLIF(COUNT(*) FILTER(WHERE is_closed), 0), 4)
+  - name: avg_deal_size
+    description: Avg deal size.
+    expr: ROUND(AVG(amount) FILTER(WHERE is_won), 0)
+  - name: won_revenue_metric
+    description: Won revenue metric.
+    expr: SUM(amount) FILTER(WHERE is_won)
+  - name: avg_days
+    description: Avg days.
+    expr: ROUND(AVG(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE))), 1)
+  - name: median_days
+    description: Median days.
+    expr: MEDIAN(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE)))
+  - name: fastest_days
+    description: Fastest days.
+    expr: MIN(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE)))
+  - name: slowest_days
+    description: Slowest days.
+    expr: MAX(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE)))
+  - name: avg_lost_amount
+    description: Avg lost amount.
+    expr: ROUND(AVG(amount) FILTER(WHERE NOT is_won), 2)
+  - name: open_pipeline
+    description: Open pipeline.
+    expr: ROUND(SUM(amount), 0)
+  - name: open_deals
+    description: Open deals.
+    expr: COUNT(*) FILTER(WHERE NOT is_closed)
+  - name: closed_deals
+    description: Closed deals.
+    expr: COUNT(*) FILTER(WHERE is_closed)
+  - name: open_amount
+    description: Open amount.
+    expr: ROUND(SUM(amount) FILTER(WHERE NOT is_closed), 0)
+- name: main.persons
+  description: Dundersign persons from the dbt canonical layer.
+  source:
+    location: dundersign.main.persons
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: email
+      datatype: VARCHAR
+    - name: first_name
+      datatype: VARCHAR
+    - name: last_name
+      datatype: VARCHAR
+    - name: company_name
+      datatype: VARCHAR
+    - name: job_title
+      datatype: VARCHAR
+    - name: product_user_id
+      datatype: VARCHAR
+    - name: salesforce_contact_id
+      datatype: VARCHAR
+    - name: hubspot_contact_id
+      datatype: BIGINT
+    - name: primary_stripe_customer_id
+      datatype: VARCHAR
+    - name: is_junk_signup
+      datatype: BOOLEAN
+    - name: email_verified
+      datatype: BOOLEAN
+    - name: has_marketing_contact
+      datatype: BOOLEAN
+    - name: product_signup_at
+      datatype: TIMESTAMP
+    - name: created_at
+      datatype: TIMESTAMP
+  key:
+  - id
+- name: main.recruiting_sources
+  description: Dundersign recruiting sources from the dbt canonical layer.
+  source:
+    location: dundersign.main.recruiting_sources
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: name
+      datatype: VARCHAR
+    - name: source_type_id
+      datatype: VARCHAR
+    - name: source_type_name
+      datatype: VARCHAR
+  key:
+  - id
+- name: main.satisfaction_ratings
+  description: Dundersign satisfaction ratings from the dbt canonical layer.
+  source:
+    location: dundersign.main.satisfaction_ratings
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: ticket_id
+      datatype: VARCHAR
+    - name: person_id
+      datatype: VARCHAR
+    - name: created_at
+      datatype: TIMESTAMP
+    - name: score
+      datatype: VARCHAR
+    - name: comment
+      datatype: VARCHAR
+    - name: _fivetran_synced
+      datatype: TIMESTAMP
+  key:
+  - id
+- name: main.sessions
+  description: Dundersign sessions from the dbt canonical layer.
+  source:
+    location: dundersign.main.sessions
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: user_id
+      datatype: VARCHAR
+    - name: started_at
+      datatype: TIMESTAMP
+    - name: ended_at
+      datatype: TIMESTAMP
+    - name: duration_seconds
+      datatype: BIGINT
+    - name: pages_viewed
+      datatype: BIGINT
+    - name: documents_created
+      datatype: BIGINT
+    - name: documents_sent
+      datatype: BIGINT
+    - name: ip_address
+      datatype: VARCHAR
+    - name: user_agent
+      datatype: VARCHAR
+    - name: country
+      datatype: VARCHAR
+    - name: device_type
+      datatype: VARCHAR
+    - name: browser
+      datatype: VARCHAR
+    - name: _fivetran_synced
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: as_of
+    description: As of.
+    expr: MAX(started_at)
+  - name: active_users
+    description: Active users.
+    expr: COUNT(DISTINCT user_id)
+  - name: session_count
+    description: Session count.
+    expr: COUNT(*)
+  - name: avg_duration_minutes
+    description: Avg duration minutes.
+    expr: AVG(duration_seconds) / 60.0
+  - name: avg_pages_viewed
+    description: Avg pages viewed.
+    expr: AVG(pages_viewed)
+- name: main.subscriptions
+  description: Dundersign subscriptions from the dbt canonical layer.
+  source:
+    location: dundersign.main.subscriptions
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: customer_id
+      datatype: VARCHAR
+    - name: user_id
+      datatype: VARCHAR
+    - name: price_id
+      datatype: VARCHAR
+    - name: latest_invoice_id
+      datatype: VARCHAR
+    - name: default_payment_method_id
+      datatype: VARCHAR
+    - name: status
+      datatype: VARCHAR
+    - name: billing
+      datatype: VARCHAR
+    - name: days_until_due
+      datatype: INTEGER
+    - name: created_at
+      datatype: TIMESTAMP
+    - name: billing_cycle_anchor_at
+      datatype: TIMESTAMP
+    - name: current_period_start_at
+      datatype: TIMESTAMP
+    - name: current_period_end_at
+      datatype: TIMESTAMP
+    - name: canceled_at
+      datatype: TIMESTAMP
+    - name: cancel_at
+      datatype: TIMESTAMP
+    - name: is_cancel_at_period_end
+      datatype: BOOLEAN
+    - name: start_date_at
+      datatype: TIMESTAMP
+    - name: ended_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: as_of
+    description: As of.
+    expr: MAX(start_date_at)
+  - name: active_subs
+    description: Active subs.
+    expr: COUNT(*)
+  - name: plan_mrr
+    description: Plan mrr.
+    expr: SUM(CASE WHEN price_id = 'price_professional_monthly' THEN 15.0 ELSE 12.0 END)
+  - name: canceled_count
+    description: Canceled count.
+    expr: COUNT(*) FILTER(WHERE status = 'canceled')
+- name: main.teams
+  description: Dundersign teams from the dbt canonical layer.
+  source:
+    location: dundersign.main.teams
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: team_name
+      datatype: VARCHAR
+    - name: owner_user_id
+      datatype: VARCHAR
+    - name: plan
+      datatype: VARCHAR
+    - name: seats_purchased
+      datatype: BIGINT
+    - name: billing_email
+      datatype: VARCHAR
+    - name: is_active
+      datatype: BOOLEAN
+    - name: created_at
+      datatype: TIMESTAMP
+    - name: plan_started_at
+      datatype: TIMESTAMP
+    - name: _fivetran_synced
+      datatype: TIMESTAMP
+  key:
+  - id
+- name: main.ticket_comments
+  description: Dundersign ticket comments from the dbt canonical layer.
+  source:
+    location: dundersign.main.ticket_comments
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: ticket_id
+      datatype: VARCHAR
+    - name: person_id
+      datatype: VARCHAR
+    - name: body
+      datatype: VARCHAR
+    - name: created_at
+      datatype: TIMESTAMP
+    - name: is_public
+      datatype: BOOLEAN
+    - name: is_facebook_comment
+      datatype: BOOLEAN
+    - name: is_tweet
+      datatype: BOOLEAN
+    - name: is_voice_comment
+      datatype: BOOLEAN
+    - name: _fivetran_synced
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: replied_at
+    description: Replied at.
+    expr: MIN(created_at)
+- name: main.ticket_events
+  description: Dundersign ticket events from the dbt canonical layer.
+  source:
+    location: dundersign.main.ticket_events
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: ticket_id
+      datatype: VARCHAR
+    - name: field_name
+      datatype: VARCHAR
+    - name: value
+      datatype: VARCHAR
+    - name: valid_starting_at
+      datatype: TIMESTAMP
+    - name: valid_ending_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: sla_policy
+    description: Sla policy.
+    expr: MAX(CASE WHEN field_name = 'sla_policy' THEN value END)
+  - name: target_minutes
+    description: Target minutes.
+    expr: "MAX(CASE WHEN field_name = 'first_reply_time' THEN CAST(REGEXP_EXTRACT(value, '\"minutes\": ([0-9]+)',
+      1) AS INT) END)"
+- name: main.tickets
+  description: Dundersign tickets from the dbt canonical layer.
+  source:
+    location: dundersign.main.tickets
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: requester_id
+      datatype: VARCHAR
+    - name: submitter_id
+      datatype: VARCHAR
+    - name: assignee_id
+      datatype: VARCHAR
+    - name: organization_id
+      datatype: VARCHAR
+    - name: group_id
+      datatype: VARCHAR
+    - name: brand_id
+      datatype: INTEGER
+    - name: subject
+      datatype: VARCHAR
+    - name: description
+      datatype: VARCHAR
+    - name: ticket_type
+      datatype: VARCHAR
+    - name: priority
+      datatype: VARCHAR
+    - name: status
+      datatype: VARCHAR
+    - name: via_channel
+      datatype: VARCHAR
+    - name: is_public
+      datatype: BOOLEAN
+    - name: created_at
+      datatype: TIMESTAMP
+    - name: updated_at
+      datatype: TIMESTAMP
+    - name: due_at
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: open_tickets
+    description: Open tickets.
+    expr: COUNT(CASE WHEN NOT status IN ('solved', 'closed') THEN 1 END)
+  - name: solved_tickets
+    description: Solved tickets.
+    expr: COUNT(CASE WHEN status IN ('solved', 'closed') THEN 1 END)
+  - name: ticket_count
+    description: Ticket count.
+    expr: COUNT(*)
+  - name: first_full
+    description: First full.
+    expr: DATE_TRUNC('MONTH', MIN(created_at)) + INTERVAL '1' MONTH
+  - name: last_partial
+    description: Last partial.
+    expr: DATE_TRUNC('MONTH', MAX(created_at))
+  - name: urgent_unresolved
+    description: Urgent unresolved.
+    expr: COUNT(CASE WHEN NOT status IN ('solved', 'closed') AND priority = 'urgent' THEN 1 END)
+- name: main.users
+  description: Dundersign users from the dbt canonical layer.
+  source:
+    location: dundersign.main.users
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: email
+      datatype: VARCHAR
+    - name: first_name
+      datatype: VARCHAR
+    - name: last_name
+      datatype: VARCHAR
+    - name: company_name
+      datatype: VARCHAR
+    - name: job_title
+      datatype: VARCHAR
+    - name: plan
+      datatype: VARCHAR
+    - name: signup_source
+      datatype: VARCHAR
+    - name: role
+      datatype: VARCHAR
+    - name: is_active
+      datatype: BOOLEAN
+    - name: email_verified
+      datatype: BOOLEAN
+    - name: is_junk
+      datatype: BOOLEAN
+    - name: team_id
+      datatype: VARCHAR
+    - name: created_at
+      datatype: TIMESTAMP
+    - name: plan_started_at
+      datatype: TIMESTAMP
+    - name: trial_ends_at
+      datatype: TIMESTAMP
+    - name: last_login_at
+      datatype: TIMESTAMP
+    - name: login_count
+      datatype: BIGINT
+    - name: _fivetran_synced
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: signups
+    description: Signups.
+    expr: COUNT(*)
+- name: main.worker_histories
+  description: Dundersign worker histories from the dbt canonical layer.
+  source:
+    location: dundersign.main.worker_histories
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: is_active
+      datatype: BOOLEAN
+    - name: hired_at
+      datatype: TIMESTAMP
+    - name: terminated_at
+      datatype: TIMESTAMP
+    - name: is_terminated
+      datatype: BOOLEAN
+    - name: original_hired_at
+      datatype: TIMESTAMP
+    - name: first_day_of_work_at
+      datatype: TIMESTAMP
+    - name: is_rehire
+      datatype: BOOLEAN
+    - name: is_retired
+      datatype: BOOLEAN
+    - name: user_id
+      datatype: VARCHAR
+    - name: worker_code
+      datatype: VARCHAR
+    - name: universal_id
+      datatype: VARCHAR
+    - name: home_country
+      datatype: VARCHAR
+    - name: _fivetran_synced
+      datatype: TIMESTAMP
+  key:
+  - id
+  calculations:
+  - name: hires
+    description: Hires.
+    expr: COUNT(*)
+- name: main.worker_positions
+  description: Dundersign worker positions from the dbt canonical layer.
+  source:
+    location: dundersign.main.worker_positions
+    columns:
+    - name: id
+      datatype: VARCHAR
+    - name: worker_id
+      datatype: VARCHAR
+    - name: position_id
+      datatype: VARCHAR
+    - name: effective_at
+      datatype: TIMESTAMP
+    - name: started_at
+      datatype: TIMESTAMP
+    - name: ended_at
+      datatype: TIMESTAMP
+    - name: job_profile_id
+      datatype: VARCHAR
+    - name: business_title
+      datatype: VARCHAR
+    - name: employee_type
+      datatype: VARCHAR
+    - name: is_primary_job
+      datatype: BOOLEAN
+    - name: scheduled_weekly_hours
+      datatype: DOUBLE
+    - name: full_time_equivalent_percentage
+      datatype: DOUBLE
+    - name: pay_rate
+      datatype: DOUBLE
+    - name: pay_rate_type
+      datatype: VARCHAR
+    - name: frequency
+      datatype: VARCHAR
+    - name: _fivetran_synced
+      datatype: TIMESTAMP
+  key:
+  - id
+- name: main_serving.daily_metrics
+  description: Dundersign daily metrics from the dbt serving layer.
+  source:
+    location: dundersign.main_serving.daily_metrics
+    columns:
+    - name: date
+      datatype: DATE
+    - name: new_users
+      datatype: BIGINT
+    - name: paid_signup_users
+      datatype: BIGINT
+    - name: junk_signups
+      datatype: BIGINT
+    - name: documents_created
+      datatype: BIGINT
+    - name: documents_completed
+      datatype: BIGINT
+    - name: avg_pages
+      datatype: DOUBLE
+    - name: sessions
+      datatype: BIGINT
+    - name: active_users
+      datatype: BIGINT
+    - name: avg_session_minutes
+      datatype: DOUBLE
+    - name: docs_created_in_sessions
+      datatype: HUGEINT
+    - name: docs_sent_in_sessions
+      datatype: HUGEINT
+    - name: opportunities_created
+      datatype: BIGINT
+    - name: pipeline_amount
+      datatype: DECIMAL(38,2)
+    - name: won_amount
+      datatype: DECIMAL(38,2)
+    - name: subscriptions_started
+      datatype: BIGINT
+    - name: active_subscriptions_started
+      datatype: BIGINT
+    - name: canceled_subscriptions_started
+      datatype: BIGINT
+    - name: tickets_created
+      datatype: BIGINT
+    - name: tickets_resolved
+      datatype: BIGINT
+  key:
+  - date
+  calculations:
+  - name: won
+    description: Won.
+    expr: SUM(won_amount)
+  - name: net_new_subs
+    description: Net new subs.
+    expr: SUM(subscriptions_started) - SUM(canceled_subscriptions_started)
+  - name: pipeline_created
+    description: Pipeline created.
+    expr: SUM(pipeline_amount)
+  - name: first_full
+    description: First full.
+    expr: DATE_TRUNC('MONTH', MIN(date)) + INTERVAL '1' MONTH
+  - name: current_month
+    description: Current month.
+    expr: DATE_TRUNC('MONTH', MAX(date))
+  - name: active_users_metric
+    description: Active users metric.
+    expr: SUM(active_users)
+  - name: docs_completed
+    description: Docs completed.
+    expr: SUM(documents_completed)
+  - name: tickets_created_metric
+    description: Tickets created metric.
+    expr: SUM(tickets_created)
+  - name: resolution_rate
+    description: Resolution rate.
+    expr: ROUND(1.0 * SUM(tickets_resolved) / NULLIF(SUM(tickets_created), 0), 3)
+  - name: docs_per_user
+    description: Docs per user.
+    expr: ROUND(1.0 * SUM(documents_created) / NULLIF(SUM(active_users), 0), 2)
+  - name: rev_per_user
+    description: Rev per user.
+    expr: ROUND(1.0 * SUM(won_amount) / NULLIF(SUM(active_users), 0), 2)
+  - name: tickets_per_100_users
+    description: Tickets per 100 users.
+    expr: ROUND(100.0 * SUM(tickets_created) / NULLIF(SUM(active_users), 0), 2)
+  - name: rev_per_user_metric
+    description: Rev per user metric.
+    expr: 1.0 * SUM(won_amount) / NULLIF(SUM(active_users), 0)
+  - name: new_users_metric
+    description: New users metric.
+    expr: SUM(new_users)
+  - name: paid_signups
+    description: Paid signups.
+    expr: SUM(paid_signup_users)
+  - name: junk_signups_metric
+    description: Junk signups metric.
+    expr: SUM(junk_signups)
+  - name: legit_signups
+    description: Legit signups.
+    expr: SUM(new_users) - SUM(junk_signups)
+  - name: paid_rate
+    description: Paid rate.
+    expr: CAST(SUM(paid_signup_users) AS DOUBLE) / NULLIF(SUM(new_users), 0)
+  - name: junk_rate
+    description: Junk rate.
+    expr: CAST(SUM(junk_signups) AS DOUBLE) / NULLIF(SUM(new_users), 0)
+  - name: genuine_signups
+    description: Genuine signups.
+    expr: SUM(new_users - junk_signups)
+  - name: documents
+    description: Documents.
+    expr: SUM(documents_created)
+  - name: tickets_resolved_metric
+    description: Tickets resolved metric.
+    expr: SUM(tickets_resolved)
+  - name: tickets_unresolved
+    description: Tickets unresolved.
+    expr: SUM(tickets_created - tickets_resolved)
+  - name: last_date
+    description: Last date.
+    expr: MAX(date)
+  - name: end_month
+    description: End month.
+    expr: CAST(DATE_TRUNC('QUARTER', MAX(date) + 1) AS DATE)
+  - name: total_sessions
+    description: Total sessions.
+    expr: SUM(sessions)
+  - name: avg_daily_active_users
+    description: Avg daily active users.
+    expr: ROUND(AVG(active_users))
+  - name: avg_session_minutes_metric
+    description: Avg session minutes metric.
+    expr: ROUND(AVG(avg_session_minutes), 1)
+  - name: avg_pages_per_session
+    description: Avg pages per session.
+    expr: ROUND(AVG(avg_pages), 1)
+  - name: avg_won
+    description: Avg won.
+    expr: CAST(AVG(won_amount) AS DOUBLE)
+  - name: total_won
+    description: Total won.
+    expr: CAST(SUM(won_amount) AS DOUBLE)
+  - name: best_day_amount
+    description: Best day amount.
+    expr: CAST(MAX(won_amount) AS DOUBLE)
+  - name: weekday_avg
+    description: Weekday avg.
+    expr: CAST(AVG(won_amount) FILTER(WHERE NOT ISODOW(date) IN (6, 7)) AS DOUBLE)
+  - name: weekend_avg
+    description: Weekend avg.
+    expr: CAST(AVG(won_amount) FILTER(WHERE ISODOW(date) IN (6, 7)) AS DOUBLE)
+  - name: canceled
+    description: Canceled.
+    expr: SUM(canceled_subscriptions_started)
+  - name: value
+    description: Value.
+    expr: SUM(subscriptions_started)
+  - name: value_metric
+    description: Value metric.
+    expr: -SUM(canceled_subscriptions_started)

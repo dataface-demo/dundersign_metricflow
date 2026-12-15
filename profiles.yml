@@ -1,0 +1,7 @@
+dundersign:
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('DUNDERSIGN_DUCKDB_PATH', 'dundersign.duckdb') }}"
+      schema: main
+  target: dev

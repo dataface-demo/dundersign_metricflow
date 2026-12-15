@@ -1,0 +1,280 @@
+title: "Revenue Drivers: Rep Leaderboard"
+notes: |
+  The sales team, ranked. Every opportunity carries its owning rep
+  (`opportunity.owner_id` → the Salesforce user), so this board scores the floor
+  on won revenue, win rate, and the open pipeline they're carrying right now.
+  The date range scopes the closed-won history; the open-pipeline cuts are a
+  live snapshot of what's still in flight.
+
+variables:
+  date_range:
+    input: daterange
+
+queries:
+  kpis:
+    sql: |
+      SELECT
+        AGG(won_revenue) AS won_revenue,
+        AGG(won_cnt) AS won_deals,
+        AGG(win_rate_metric) AS win_rate
+      FROM main.opportunities
+      WHERE
+        {{ filter_date_range('close_at', date_range) }}
+
+  open_kpi:
+    sql: |
+      SELECT
+        AGG(open_pipeline) AS open_pipeline,
+        AGG(total_cnt) AS open_deals
+      FROM main.opportunities
+      WHERE
+        NOT is_closed
+
+  rep_leaderboard:
+    sql: |
+      SELECT
+        owner_name,
+        AGG(won_cnt) AS won_deals,
+        AGG(won_revenue) AS won_amount,
+        AGG(win_rate_metric) AS win_rate,
+        AGG(open_deals) AS open_deals
+      FROM main.opportunities
+      WHERE
+        {{ filter_date_range('close_at', date_range) }}
+      GROUP BY
+        1
+      HAVING
+        COUNT(*) FILTER(WHERE
+          is_won) > 0
+      ORDER BY
+        won_amount DESC
+
+  rep_bar:
+    sql: |
+      SELECT
+        owner_name,
+        AGG(won_revenue) AS won_amount
+      FROM main.opportunities
+      WHERE
+        {{ filter_date_range('close_at', date_range) }}
+      GROUP BY
+        1
+      HAVING
+        SUM(amount) FILTER(WHERE
+          is_won) > 0
+      ORDER BY
+        won_amount DESC
+
+  pipeline_by_rep:
+    sql: |
+      SELECT
+        owner_name,
+        AGG(open_pipeline) AS open_amount,
+        AGG(total_cnt) AS open_deals
+      FROM main.opportunities
+      WHERE
+        NOT is_closed
+      GROUP BY
+        1
+      ORDER BY
+        open_amount DESC
+
+  winrate_by_rep:
+    sql: |
+      SELECT
+        owner_name,
+        AGG(win_rate_metric) AS win_rate,
+        AGG(closed_deals) AS closed_deals
+      FROM main.opportunities
+      GROUP BY
+        1
+      HAVING
+        COUNT(*) FILTER(WHERE
+          is_closed) >= 10
+      ORDER BY
+        win_rate DESC
+
+  channel_bar:
+    sql: |
+      SELECT
+        lead_source,
+        AGG(won_revenue) AS won_amount
+      FROM main.opportunities
+      WHERE
+        {{ filter_date_range('close_at', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        won_amount DESC
+
+  monthly_overall:
+    sql: |
+      SELECT
+        DATE_TRUNC('MONTH', close_at) AS month,
+        AGG(won_revenue_metric) AS won_revenue
+      FROM main.opportunities
+      WHERE
+        is_closed AND {{ filter_date_range('close_at', date_range) }}
+      GROUP BY
+        1
+      ORDER BY
+        1
+
+charts:
+  k_revenue:
+    label: Won Revenue
+    query: kpis
+    type: kpi
+    value: won_revenue
+    style:
+      value:
+        format: currency_whole
+  k_deals:
+    label: Won Deals
+    query: kpis
+    type: kpi
+    value: won_deals
+    style:
+      value:
+        format: integer
+  k_winrate:
+    label: Win Rate
+    query: kpis
+    type: kpi
+    value: win_rate
+    style:
+      value:
+        format: percent
+  k_open:
+    label: Open Pipeline
+    query: open_kpi
+    type: kpi
+    value: open_pipeline
+    style:
+      value:
+        format: currency_whole
+    support:
+      value: open_deals
+      label: deals in flight
+
+  leaderboard_table:
+    title: Rep Scorecard
+    subtitle: Won deals, won revenue, win rate, and open deals still in flight, ranked by revenue
+    query: rep_leaderboard
+    type: table
+    link: /revenue-ops/reps/detail?rep={{ owner_name }}
+    style:
+      columns:
+        owner_name:
+          label: Rep
+        won_deals:
+          label: Won Deals
+          format: ",d"
+          align: right
+        won_amount:
+          label: Won Revenue
+          format: currency_whole
+          align: right
+        win_rate:
+          label: Win Rate
+          format: percent
+          align: right
+        open_deals:
+          label: Open Deals
+          format: ",d"
+          align: right
+
+  rep_bar:
+    title: Won Revenue by Rep
+    query: rep_bar
+    type: bar
+    x: owner_name
+    y: won_amount
+    sort:
+      by: won_amount
+      order: desc
+    link: /revenue-ops/reps/detail?rep={{ x }}
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+  top_rep_callout:
+    type: callout
+    style:
+      tone: positive
+    title: "Dwight Schrute leads the board"
+    message: >
+      Leads the board on won revenue and deals won, ahead of Jim
+      Halpert on both, and he's still carrying the most open pipeline.
+
+  pipeline_by_rep:
+    title: Open Pipeline by Rep
+    notes: Value of opportunities still open (not yet won or lost), by owning rep.
+    query: pipeline_by_rep
+    type: bar
+    x: owner_name
+    y: open_amount
+    sort:
+      by: open_amount
+      order: desc
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+  winrate_by_rep:
+    title: Win Rate by Rep
+    notes: Share of closed deals won, for reps with at least 10 closed deals.
+    query: winrate_by_rep
+    type: bar
+    x: owner_name
+    y: win_rate
+    sort:
+      by: win_rate
+      order: desc
+    style:
+      axis_y:
+        labels:
+          format: percent
+
+  channel_bar:
+    title: Won Revenue by Acquisition Channel
+    query: channel_bar
+    type: bar
+    x: lead_source
+    y: won_amount
+    sort:
+      by: won_amount
+      order: desc
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+  monthly_line:
+    title: Won Revenue by Month (all reps)
+    query: monthly_overall
+    type: line
+    x: month
+    y: won_revenue
+    style:
+      axis_y:
+        labels:
+          format: currency_whole
+
+rows:
+- height: 104
+  cols: [k_revenue, k_deals, k_winrate, k_open]
+  # Above-the-fold hero: the sparkline rep leaderboard as the wide anchor, with a
+  # stacked rail of the won-revenue ranking + the callout beside it.
+- height: 360
+  cols:
+  - width: "62%"
+    rows: [leaderboard_table]
+  - rows: [rep_bar, top_rep_callout]
+  # Who's hot now vs. who converts best: open pipeline and win rate, side by side.
+- height: 300
+  cols: [pipeline_by_rep, winrate_by_rep]
+  # Context: acquisition-channel mix + the overall monthly won trend.
+- cols: [channel_bar, monthly_line]
