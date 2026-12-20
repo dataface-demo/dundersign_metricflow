@@ -1,191 +1,31 @@
-# Dundersign's semantics as a MetricFlow bundle fragment (schema v1). Datasets own calculations
-# (the metrics) and relationships; entities own keys and attributes; the `billing`
-# constellation conforms invoices and charges on account and month so one query can
-# read both.
+# The hand-authored half of the Dundersign bundle. `business.yaml` declares each table
+# the original boards read, its columns, and the metrics extracted from those boards;
+# this file adds what no board spells out: how the tables relate, the billing tables
+# and metrics, and the `billing` constellation. A dataset with no `source` here
+# extends the dataset of the same name in `business.yaml`.
+#
+# Every relationship is many-to-one and `always_matches`: each non-empty key finds
+# its row. `scripts/verify.py` checks that against the warehouse.
 schema_version: v1
 bundle: dundersign
-generation_meta: {}
 dialect: duckdb
-
 datasets:
-- name: accounts
-  description: One row per company.
-  source:
-    location: dundersign.main.accounts
-    columns:
-    - name: id
-      datatype: VARCHAR
-    - name: name
-      datatype: VARCHAR
-    - name: industry
-      datatype: VARCHAR
-    - name: account_type
-      datatype: VARCHAR
-    - name: billing_country
-      datatype: VARCHAR
-  key:
-  - id
-
-- name: persons
-  description: One row per human.
-  source:
-    location: dundersign.main.persons
-    columns:
-    - name: id
-      datatype: VARCHAR
-    - name: email
-      datatype: VARCHAR
-    - name: company_name
-      datatype: VARCHAR
-    - name: is_junk_signup
-      datatype: BOOLEAN
-  key:
-  - id
-
-- name: teams
-  description: One row per product workspace.
-  source:
-    location: dundersign.main.teams
-    columns:
-    - name: id
-      datatype: VARCHAR
-    - name: team_name
-      datatype: VARCHAR
-    - name: plan
-      datatype: VARCHAR
-    - name: seats_purchased
-      datatype: BIGINT
-  key:
-  - id
-  calculations:
-  - name: team_count
-    expr: COUNT(*)
-  - name: seats
-    expr: SUM(seats_purchased)
-
-- name: users
-  description: One row per product login.
-  source:
-    location: dundersign.main.users
-    columns:
-    - name: id
-      datatype: VARCHAR
-    - name: plan
-      datatype: VARCHAR
-    - name: signup_source
-      datatype: VARCHAR
-    - name: is_active
-      datatype: BOOLEAN
-    - name: team_id
-      datatype: VARCHAR
-    - name: created_at
-      datatype: TIMESTAMP
-  key:
-  - id
-  calculations:
-  - name: user_count
-    expr: COUNT(*)
-  - name: active_user_count
-    expr: COUNT(*) FILTER (WHERE is_active)
-  relationships:
-  - name: team
-    target: team
-    key:
-    - name: id
-      expr: team_id
-
-- name: subscriptions
-  description: One row per Stripe subscription.
-  source:
-    location: dundersign.main.subscriptions
-    columns:
-    - name: id
-      datatype: VARCHAR
-    - name: user_id
-      datatype: VARCHAR
-    - name: status
-      datatype: VARCHAR
-    - name: billing
-      datatype: VARCHAR
-    - name: created_at
-      datatype: TIMESTAMP
-  key:
-  - id
-  calculations:
-  - name: subscription_count
-    expr: COUNT(*)
-  - name: active_subscription_count
-    expr: COUNT(*) FILTER (WHERE status = 'active')
-  relationships:
-  - name: user
-    target: user
-    key:
-    - name: id
-      expr: user_id
-
-- name: invoices
-  description: One row per Stripe invoice.
-  source:
-    location: dundersign.main.invoices
-    columns:
-    - name: id
-      datatype: VARCHAR
-    - name: account_id
-      datatype: VARCHAR
-    - name: person_id
-      datatype: VARCHAR
-    - name: subscription_id
-      datatype: VARCHAR
-    - name: status
-      datatype: VARCHAR
-    - name: billing_reason
-      datatype: VARCHAR
-    - name: total
-      datatype: DOUBLE
-    - name: amount_paid
-      datatype: DOUBLE
-    - name: created_at
-      datatype: TIMESTAMP
-  key:
-  - id
-  calculations:
-  - name: invoice_count
-    expr: COUNT(*)
-  - name: invoiced_total
-    expr: SUM(total)
-  - name: paid_total
-    expr: SUM(amount_paid)
-  - name: collection_rate
-    expr: paid_total / invoiced_total
-  relationships:
-  - name: account
-    target: account
-    key:
-    - name: id
-      expr: account_id
-  - name: person
-    target: person
-    key:
-    - name: id
-      expr: person_id
-  - name: subscription
-    target: subscription
-    key:
-    - name: id
-      expr: subscription_id
-
-- name: charges
-  description: One row per Stripe charge.
+- name: main.charges
+  description: One row per attempt to charge a card through Stripe, succeeded or failed. An invoice can have a
+    failed attempt before the one that succeeds. Thirty charges belong to no invoice, and 24 failed attempts
+    carry no account or person because their Stripe customer never became one.
   source:
     location: dundersign.main.charges
     columns:
     - name: id
       datatype: VARCHAR
-    - name: invoice_id
+    - name: customer_id
+      datatype: VARCHAR
+    - name: person_id
       datatype: VARCHAR
     - name: account_id
       datatype: VARCHAR
-    - name: person_id
+    - name: invoice_id
       datatype: VARCHAR
     - name: status
       datatype: VARCHAR
@@ -193,38 +33,62 @@ datasets:
       datatype: DOUBLE
     - name: amount_refunded
       datatype: DOUBLE
+    - name: failure_code
+      datatype: VARCHAR
     - name: created_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
-  - name: charge_count
+  - name: charge_attempt_count
+    description: Charge attempts in the rows the query selects, succeeded and failed.
     expr: COUNT(*)
-  - name: charged_amount
-    expr: SUM(amount)
+  - name: collected_amount
+    description: 'Sum of `amount` on charges that succeeded, in US dollars: money actually collected, before refunds.'
+    expr: COALESCE(SUM(amount) FILTER (WHERE status = 'succeeded'), 0)
+  - name: failed_charge_amount
+    description: Sum of `amount` on charge attempts that failed, in US dollars. It is not money owed. A failed
+      attempt on an invoice was retried, so it is counted here and its successful retry in `collected_amount`;
+      failed attempts outside an invoice were never collected.
+    expr: COALESCE(SUM(amount) FILTER (WHERE status = 'failed'), 0)
+  - name: charge_success_rate
+    description: Share of charge attempts that succeeded, from 0 to 1.
+    expr: 1.0 * COUNT(*) FILTER (WHERE status = 'succeeded') / NULLIF(COUNT(*), 0)
   - name: refunded_amount
+    description: Sum of `amount_refunded` across charges, in US dollars, dated by the charge rather than the
+      refund.
     expr: SUM(amount_refunded)
   - name: refund_rate
-    expr: refunded_amount / charged_amount
+    description: Refunded amount divided by collected amount, from 0 to 1.
+    expr: refunded_amount / NULLIF(collected_amount, 0)
   relationships:
   - name: invoice
-    target: invoice
+    description: The invoice the charge pays. Empty for the 30 charges made outside an invoice, so a path
+      through the invoice leaves those charges in an empty group; use the `account` relationship on the charge
+      to attribute them.
+    target: main.invoices
+    always_matches: true
     key:
     - name: id
       expr: invoice_id
   - name: account
-    target: account
+    description: The customer company charged. Empty for 24 failed attempts, more than half of all failures,
+      whose Stripe customer matches no account; group them rather than filter them out.
+    target: main.accounts
+    always_matches: true
     key:
     - name: id
       expr: account_id
   - name: person
-    target: person
+    description: The person charged. Empty when the Stripe customer matches no person.
+    target: main.persons
+    always_matches: true
     key:
     - name: id
       expr: person_id
 
-- name: refunds
-  description: One row per Stripe refund.
+- name: main.refunds
+  description: One row per refund issued against a charge.
   source:
     location: dundersign.main.refunds
     columns:
@@ -236,106 +100,30 @@ datasets:
       datatype: VARCHAR
     - name: amount
       datatype: DOUBLE
+    - name: status
+      datatype: VARCHAR
     - name: created_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
   - name: refund_count
+    description: Refunds in the rows the query selects.
     expr: COUNT(*)
-  - name: refund_total
+  - name: refund_amount
+    description: Sum of refunded `amount`, in US dollars, dated by the refund.
     expr: SUM(amount)
   relationships:
   - name: charge
-    target: charge
+    description: The charge that was refunded.
+    target: main.charges
+    always_matches: true
     key:
     - name: id
       expr: charge_id
 
-- name: opportunities
-  description: One row per Salesforce opportunity.
-  source:
-    location: dundersign.main.opportunities
-    columns:
-    - name: id
-      datatype: VARCHAR
-    - name: account_id
-      datatype: VARCHAR
-    - name: stage_name
-      datatype: VARCHAR
-    - name: amount
-      datatype: DECIMAL(28, 6)
-    - name: is_closed
-      datatype: BOOLEAN
-    - name: is_won
-      datatype: BOOLEAN
-    - name: created_at
-      datatype: TIMESTAMP
-  key:
-  - id
-  calculations:
-  - name: opportunity_count
-    expr: COUNT(*)
-  - name: pipeline_amount
-    expr: SUM(amount) FILTER (WHERE NOT is_closed)
-  - name: won_amount
-    expr: SUM(amount) FILTER (WHERE is_won)
-  - name: won_count
-    expr: COUNT(*) FILTER (WHERE is_won)
-  - name: closed_count
-    expr: COUNT(*) FILTER (WHERE is_closed)
-  - name: win_rate
-    expr: won_count / closed_count
-  relationships:
-  - name: account
-    target: account
-    key:
-    - name: id
-      expr: account_id
-
-- name: documents
-  description: One row per document sent for signature.
-  source:
-    location: dundersign.main.documents
-    columns:
-    - name: id
-      datatype: VARCHAR
-    - name: owner_user_id
-      datatype: VARCHAR
-    - name: team_id
-      datatype: VARCHAR
-    - name: status
-      datatype: VARCHAR
-    - name: days_to_complete
-      datatype: BIGINT
-    - name: created_at
-      datatype: TIMESTAMP
-  key:
-  - id
-  calculations:
-  - name: documents_created
-    expr: COUNT(*)
-  - name: documents_completed
-    expr: COUNT(*) FILTER (WHERE status = 'completed')
-  - name: completion_rate
-    expr: documents_completed / documents_created
-  - name: avg_days_to_complete
-    expr: AVG(days_to_complete)
-  relationships:
-  # Role-playing: the `owner` relationship targets the `user` entity.
-  - name: owner
-    target: user
-    key:
-    - name: id
-      expr: owner_user_id
-  - name: team
-    target: team
-    key:
-    - name: id
-      expr: team_id
-
-- name: signatures
-  description: One row per signature field filled on a document.
+- name: main.signatures
+  description: One row per signature a recipient placed on a document.
   source:
     location: dundersign.main.signatures
     columns:
@@ -343,205 +131,413 @@ datasets:
       datatype: VARCHAR
     - name: document_id
       datatype: VARCHAR
-    - name: field_type
+    - name: document_recipient_id
       datatype: VARCHAR
     - name: signed_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
   - name: signature_count
+    description: Signatures in the rows the query selects.
     expr: COUNT(*)
   relationships:
   - name: document
-    target: document
+    description: The document signed.
+    target: main.documents
+    always_matches: true
+    key:
+    - name: id
+      expr: document_id
+  - name: recipient
+    description: The recipient who signed.
+    target: main.document_recipients
+    always_matches: true
+    key:
+    - name: id
+      expr: document_recipient_id
+
+- name: main.invoices
+  calculations:
+  - name: invoice_count
+    description: Invoices in the rows the query selects.
+    expr: COUNT(*)
+  - name: invoiced_amount
+    description: Sum of invoice `total`, in US dollars, tax included.
+    expr: SUM(total)
+  relationships:
+  - name: account
+    description: The customer company invoiced.
+    target: main.accounts
+    always_matches: true
+    key:
+    - name: id
+      expr: account_id
+  - name: person
+    description: The person invoiced.
+    target: main.persons
+    always_matches: true
+    key:
+    - name: id
+      expr: person_id
+  - name: subscription
+    description: The subscription the invoice bills.
+    target: main.subscriptions
+    always_matches: true
+    key:
+    - name: id
+      expr: subscription_id
+
+- name: main.teams
+  calculations:
+  - name: team_count
+    description: Workspaces in the rows the query selects.
+    expr: COUNT(*)
+  - name: purchased_seat_count
+    description: Sum of `seats_purchased` across workspaces.
+    expr: SUM(seats_purchased)
+  relationships:
+  - name: owner
+    description: The user who owns the workspace.
+    target: main.users
+    always_matches: true
+    key:
+    - name: id
+      expr: owner_user_id
+
+- name: main.document_recipients
+  calculations:
+  - name: signer_sign_rate
+    description: Share of recipients asked to sign who have signed, from 0 to 1. Only `signer` and `approver`
+      roles are counted; `cc` and `viewer` recipients are never asked to sign.
+    expr: 1.0 * COUNT(*) FILTER (WHERE signed_at IS NOT NULL) / NULLIF(COUNT(*) FILTER (WHERE recipient_role
+      IN ('signer', 'approver')), 0)
+  relationships:
+  - name: document
+    description: The document the recipient was asked to view or sign.
+    target: main.documents
+    always_matches: true
     key:
     - name: id
       expr: document_id
 
-- name: tickets
-  description: One row per Zendesk support ticket.
-  source:
-    location: dundersign.main.tickets
-    columns:
+- name: main.accounts
+  relationships:
+  - name: owner
+    description: The employee who owns the account.
+    target: main.employees
+    always_matches: true
+    key:
     - name: id
-      datatype: VARCHAR
-    - name: priority
-      datatype: VARCHAR
-    - name: status
-      datatype: VARCHAR
-    - name: ticket_type
-      datatype: VARCHAR
-    - name: created_at
-      datatype: TIMESTAMP
-  key:
-  - id
-  calculations:
-  - name: ticket_count
-    expr: COUNT(*)
-  - name: urgent_ticket_count
-    expr: COUNT(*) FILTER (WHERE priority = 'urgent')
+      expr: employee_id
 
-entities:
-- name: account
-  description: A customer company, keyed on the Salesforce account.
-  key:
-  - name: id
-    datatype: VARCHAR
-  sources:
-  - dataset: accounts
-    on: id = :id
-  attributes:
-  - name: name
-    expr: accounts.name
-  - name: industry
-    expr: accounts.industry
-  - name: account_type
-    expr: accounts.account_type
-  - name: country
-    expr: accounts.billing_country
-- name: person
-  description: A human, keyed on email across every source system.
-  key:
-  - name: id
-    datatype: VARCHAR
-  sources:
-  - dataset: persons
-    on: id = :id
-  attributes:
-  - name: email
-    expr: persons.email
-  - name: company_name
-    expr: persons.company_name
-  - name: is_junk_signup
-    expr: persons.is_junk_signup
-- name: team
-  description: A product workspace that users belong to.
-  key:
-  - name: id
-    datatype: VARCHAR
-  sources:
-  - dataset: teams
-    on: id = :id
-  attributes:
-  - name: name
-    expr: teams.team_name
-  - name: plan
-    expr: teams.plan
-- name: user
-  description: A product login.
-  key:
-  - name: id
-    datatype: VARCHAR
-  sources:
-  - dataset: users
-    on: id = :id
-  attributes:
-  - name: plan
-    expr: users.plan
-  - name: signup_source
-    expr: users.signup_source
-  - name: is_active
-    expr: users.is_active
-- name: subscription
-  key:
-  - name: id
-    datatype: VARCHAR
-  sources:
-  - dataset: subscriptions
-    on: id = :id
-  attributes:
-  - name: status
-    expr: subscriptions.status
-  - name: billing
-    expr: subscriptions.billing
-- name: invoice
-  key:
-  - name: id
-    datatype: VARCHAR
-  sources:
-  - dataset: invoices
-    on: id = :id
-  attributes:
-  - name: status
-    expr: invoices.status
-  - name: billing_reason
-    expr: invoices.billing_reason
-- name: charge
-  key:
-  - name: id
-    datatype: VARCHAR
-  sources:
-  - dataset: charges
-    on: id = :id
-  attributes:
-  - name: status
-    expr: charges.status
-- name: refund
-  key:
-  - name: id
-    datatype: VARCHAR
-  sources:
-  - dataset: refunds
-    on: id = :id
-- name: opportunity
-  key:
-  - name: id
-    datatype: VARCHAR
-  sources:
-  - dataset: opportunities
-    on: id = :id
-  attributes:
-  - name: stage_name
-    expr: opportunities.stage_name
-- name: document
-  key:
-  - name: id
-    datatype: VARCHAR
-  sources:
-  - dataset: documents
-    on: id = :id
-  attributes:
-  - name: status
-    expr: documents.status
-- name: signature
-  key:
-  - name: id
-    datatype: VARCHAR
-  sources:
-  - dataset: signatures
-    on: id = :id
-- name: ticket
-  key:
-  - name: id
-    datatype: VARCHAR
-  sources:
-  - dataset: tickets
-    on: id = :id
+- name: main.application_stages
+  relationships:
+  - name: application
+    description: The application that changed stage.
+    target: main.applications
+    always_matches: true
+    key:
+    - name: id
+      expr: application_id
+  - name: stage
+    description: The stage the application entered.
+    target: main.job_stages
+    always_matches: true
+    key:
+    - name: id
+      expr: new_stage_id
 
-# A cross-dataset metric set: billing by account.
+- name: main.applications
+  relationships:
+  - name: candidate
+    description: The candidate who applied.
+    target: main.candidates
+    always_matches: true
+    key:
+    - name: id
+      expr: candidate_id
+  - name: current_stage
+    description: The hiring stage the application is in now.
+    target: main.job_stages
+    always_matches: true
+    key:
+    - name: id
+      expr: current_stage_id
+  - name: source
+    description: Where the application came from.
+    target: main.recruiting_sources
+    always_matches: true
+    key:
+    - name: id
+      expr: source_id
+  - name: recruiter
+    description: The recruiter on the application.
+    target: main.employees
+    always_matches: true
+    key:
+    - name: id
+      expr: recruiter_employee_id
+  - name: coordinator
+    description: The coordinator on the application.
+    target: main.employees
+    always_matches: true
+    key:
+    - name: id
+      expr: coordinator_employee_id
+
+- name: main.documents
+  relationships:
+  - name: owner
+    description: The user who created the document.
+    target: main.users
+    always_matches: true
+    key:
+    - name: id
+      expr: owner_user_id
+  - name: team
+    description: The workspace the document belongs to. Empty for documents created outside a workspace.
+    target: main.teams
+    always_matches: true
+    key:
+    - name: id
+      expr: team_id
+
+- name: main.invoice_line_items
+  relationships:
+  - name: invoice
+    description: The invoice the line is on.
+    target: main.invoices
+    always_matches: true
+    key:
+    - name: id
+      expr: invoice_id
+  - name: subscription
+    description: The subscription the line bills.
+    target: main.subscriptions
+    always_matches: true
+    key:
+    - name: id
+      expr: subscription_id
+
+- name: main.job_departments
+  relationships:
+  - name: job
+    description: The requisition.
+    target: main.jobs
+    always_matches: true
+    key:
+    - name: id
+      expr: job_id
+  - name: department
+    description: The department hiring for it.
+    target: main.departments
+    always_matches: true
+    key:
+    - name: id
+      expr: department_id
+
+- name: main.job_stages
+  relationships:
+  - name: job
+    description: The requisition the stage belongs to.
+    target: main.jobs
+    always_matches: true
+    key:
+    - name: id
+      expr: job_id
+
+- name: main.leads
+  relationships:
+  - name: owner
+    description: The employee who owns the lead.
+    target: main.employees
+    always_matches: true
+    key:
+    - name: id
+      expr: owner_id
+  - name: person
+    description: The resolved person behind the lead. Empty when the lead matched no one.
+    target: main.persons
+    always_matches: true
+    key:
+    - name: id
+      expr: person_id
+  - name: converted_account
+    description: The account the lead converted into. Empty for unconverted leads.
+    target: main.accounts
+    always_matches: true
+    key:
+    - name: id
+      expr: converted_account_id
+  - name: converted_opportunity
+    description: The opportunity the lead converted into. Empty for unconverted leads.
+    target: main.opportunities
+    always_matches: true
+    key:
+    - name: id
+      expr: converted_opportunity_id
+
+- name: main.opportunities
+  relationships:
+  - name: account
+    description: The customer company the opportunity is with.
+    target: main.accounts
+    always_matches: true
+    key:
+    - name: id
+      expr: account_id
+  - name: owner
+    description: The sales rep who owns the opportunity, matched on the Salesforce user ID.
+    target: main.employees
+    always_matches: true
+    key:
+    - name: salesforce_user_id
+      expr: owner_id
+
+- name: main.persons
+  relationships:
+  - name: user
+    description: The product login of the person. Empty for people who never signed up.
+    target: main.users
+    always_matches: true
+    key:
+    - name: id
+      expr: product_user_id
+
+- name: main.satisfaction_ratings
+  relationships:
+  - name: ticket
+    description: The ticket that was rated.
+    target: main.tickets
+    always_matches: true
+    key:
+    - name: id
+      expr: ticket_id
+  - name: person
+    description: The customer who answered the survey.
+    target: main.persons
+    always_matches: true
+    key:
+    - name: id
+      expr: person_id
+
+- name: main.sessions
+  relationships:
+  - name: user
+    description: The user whose session it is.
+    target: main.users
+    always_matches: true
+    key:
+    - name: id
+      expr: user_id
+
+- name: main.subscriptions
+  relationships:
+  - name: latest_invoice
+    description: The most recent invoice of the subscription. Empty for canceled subscriptions.
+    target: main.invoices
+    always_matches: true
+    key:
+    - name: id
+      expr: latest_invoice_id
+
+- name: main.ticket_comments
+  relationships:
+  - name: ticket
+    description: The ticket commented on.
+    target: main.tickets
+    always_matches: true
+    key:
+    - name: id
+      expr: ticket_id
+  - name: person
+    description: The customer who wrote the comment. Empty for agent comments.
+    target: main.persons
+    always_matches: true
+    key:
+    - name: id
+      expr: person_id
+
+- name: main.ticket_events
+  relationships:
+  - name: ticket
+    description: The ticket that changed.
+    target: main.tickets
+    always_matches: true
+    key:
+    - name: id
+      expr: ticket_id
+
+- name: main.users
+  relationships:
+  - name: team
+    description: The workspace the user belongs to. Empty for users outside a workspace.
+    target: main.teams
+    always_matches: true
+    key:
+    - name: id
+      expr: team_id
+
+- name: main.worker_positions
+  relationships:
+  - name: worker
+    description: The employee holding the position.
+    target: main.employees
+    always_matches: true
+    key:
+    - name: id
+      expr: worker_id
+  - name: job_profile
+    description: The job profile of the position.
+    target: main.job_profiles
+    always_matches: true
+    key:
+    - name: id
+      expr: job_profile_id
+# Invoices and charges are different grains: an invoice can take a second charge
+# attempts. The constellation conforms them on account and month, so one query reads
+# both without joining them row to row.
 constellations:
 - name: billing
+  description: What was invoiced and what was collected, by customer company and month. Each side is dated by
+    its own `created_at`.
   roles:
   - name: account
-    datatype: REF(account)
+    description: The customer company. Empty for 24 failed charge attempts, more than half of all failures,
+      whose Stripe customer matches no account. Filtering to known accounts hides them.
+    datatype: REF(main.accounts)
   - name: month
+    description: The calendar month the invoice or charge was created in.
     datatype: TIMESTAMP
   metrics:
-  - name: invoiced_total
-    expr: AGG(invoices.invoiced_total)
-  - name: charged_amount
-    expr: AGG(charges.charged_amount)
-  - name: uncharged
-    expr: AGG(invoiced_total) - AGG(charged_amount)
+  - name: invoiced_amount
+    description: Sum of invoice totals, in US dollars.
+    expr: COALESCE(AGG(invoices.invoiced_amount), 0)
+  - name: collected_amount
+    description: Sum of charges that succeeded, in US dollars, before refunds.
+    expr: COALESCE(AGG(charges.collected_amount), 0)
+  - name: failed_charge_amount
+    description: Sum of charge attempts that failed, in US dollars. Not money owed. Attempts on an invoice
+      were retried successfully; the rest, more than half, belong to Stripe customers who never became a
+      customer company.
+    expr: COALESCE(AGG(charges.failed_charge_amount), 0)
+  - name: refunded_amount
+    description: Sum refunded, in US dollars, dated by the original charge.
+    expr: COALESCE(AGG(charges.refunded_amount), 0)
+  - name: net_collected_amount
+    description: Collected amount less refunds, in US dollars.
+    expr: AGG(collected_amount) - AGG(refunded_amount)
   facts:
-  - dataset: invoices
+  - dataset: main.invoices
+    alias: invoices
     roles:
     - name: account
       expr: account
     - name: month
       expr: DATE_TRUNC('month', created_at)
-  - dataset: charges
+  - dataset: main.charges
+    alias: charges
     roles:
     - name: account
       expr: account

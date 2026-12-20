@@ -28,9 +28,9 @@ queries:
   kpis:
     sql: |
       SELECT
-        AGG(total_documents) AS total_documents,
-        AGG(completed) AS completed_documents,
-        AGG(completion_rate) AS completion_rate,
+        AGG(document_count) AS total_documents,
+        AGG(completed_document_count) AS completed_documents,
+        ROUND(AGG(document_completion_rate), 4) AS completion_rate,
         (
           SELECT
             ROUND(1.0 * COUNT(*) / NULLIF(COUNT(DISTINCT document_id), 0), 2)
@@ -44,7 +44,7 @@ queries:
     sql: |
       SELECT
         DATE_TRUNC('MONTH', created_at) AS month_start,
-        AGG(completion_rate) AS completion_rate
+        ROUND(AGG(document_completion_rate), 4) AS completion_rate
       FROM main.documents
       WHERE
         {{ filter_date_range('created_at', date_range) }}
@@ -58,7 +58,7 @@ queries:
       SELECT
         'Sent' AS stage,
         1 AS stage_order,
-        AGG(recipient_count) AS recipient_count
+        AGG(sent_recipient_count) AS recipient_count
       FROM main.document_recipients
       WHERE
         {{ filter_date_range('sent_at', date_range) }}
@@ -101,8 +101,8 @@ queries:
     sql: |
       SELECT
         recipient_role,
-        AGG(total_recipients) AS total_recipients,
-        AGG(sign_rate) AS sign_rate
+        AGG(recipient_count) AS total_recipients,
+        ROUND(AGG(recipient_sign_rate), 4) AS sign_rate
       FROM main.document_recipients
       WHERE
         {{ filter_date_range('sent_at', date_range) }}

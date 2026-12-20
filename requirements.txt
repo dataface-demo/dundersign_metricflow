@@ -1,2 +1,2 @@
 dbt-charts==0.13.0
-metricflow-sql[yaml]==0.6.3
+metricflow-sql[yaml]==0.7.0

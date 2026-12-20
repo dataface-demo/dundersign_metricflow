@@ -20,10 +20,10 @@ queries:
   kpis:
     sql: |
       SELECT
-        AGG(avg_days) AS avg_days,
-        AGG(median_days) AS median_days,
-        AGG(fastest_days) AS fastest_days,
-        AGG(slowest_days) AS slowest_days
+        ROUND(AGG(avg_days_to_close), 1) AS avg_days,
+        AGG(median_days_to_close) AS median_days,
+        MIN(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE))) AS fastest_days,
+        MAX(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE))) AS slowest_days
       FROM main.opportunities
       WHERE
         is_closed AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
@@ -71,7 +71,7 @@ queries:
     sql: |
       SELECT
         lead_source,
-        AGG(avg_days) AS avg_days
+        ROUND(AGG(avg_days_to_close), 1) AS avg_days
       FROM main.opportunities
       WHERE
         is_closed AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
@@ -84,7 +84,7 @@ queries:
     sql: |
       SELECT
         CASE WHEN is_won THEN 'Won' ELSE 'Lost' END AS outcome,
-        AGG(avg_days) AS avg_days
+        ROUND(AGG(avg_days_to_close), 1) AS avg_days
       FROM main.opportunities
       WHERE
         is_closed AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
@@ -179,7 +179,7 @@ charts:
   velocity_callout:
     type: callout
     message: "Cycle length predicts the outcome here: won deals close fast, while lost deals drag on far longer
-      before dying at trial expiry. A deal that stalls is a deal that's slipping away."
+      before they are lost. A deal that stalls is a deal that's slipping away."
 
   slowest_deals_table:
     title: Slowest-Closing Deals

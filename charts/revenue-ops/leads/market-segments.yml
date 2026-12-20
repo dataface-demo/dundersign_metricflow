@@ -19,10 +19,10 @@ queries:
     sql: |
       SELECT
         AGG(lead_count) AS qualifying_leads,
-        AGG(total_addressable) AS total_addressable,
-        AGG(avg_revenue) AS avg_revenue,
-        AGG(avg_employees) AS avg_employees,
-        AGG(industries) AS industries
+        AGG(lead_company_annual_revenue) AS total_addressable,
+        ROUND(AGG(avg_lead_company_annual_revenue)) AS avg_revenue,
+        ROUND(AGG(avg_lead_company_employees)) AS avg_employees,
+        COUNT(DISTINCT industry) AS industries
       FROM main.leads
       WHERE
         annual_revenue > 0 AND number_of_employees > 0 AND {{ filter_date_range('created_at', date_range) }} AND {{ filter('industry', industry) }}
@@ -39,8 +39,8 @@ queries:
           ELSE 'Enterprise'
         END AS size_tier,
         AGG(lead_count) AS lead_count,
-        AGG(avg_revenue) AS avg_revenue,
-        AGG(avg_employees) AS avg_employees
+        ROUND(AGG(avg_lead_company_annual_revenue)) AS avg_revenue,
+        ROUND(AGG(avg_lead_company_employees)) AS avg_employees
       FROM main.leads
       WHERE
         annual_revenue > 0 AND number_of_employees > 0 AND {{ filter_date_range('created_at', date_range) }} AND {{ filter('industry', industry) }}
@@ -84,9 +84,9 @@ queries:
         industry,
         AGG(lead_count) AS lead_count,
         ROUND(1.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 4) AS share,
-        AGG(total_addressable) AS total_revenue,
-        AGG(avg_revenue) AS avg_revenue,
-        AGG(avg_employees) AS avg_employees
+        AGG(lead_company_annual_revenue) AS total_revenue,
+        ROUND(AGG(avg_lead_company_annual_revenue)) AS avg_revenue,
+        ROUND(AGG(avg_lead_company_employees)) AS avg_employees
       FROM main.leads
       WHERE
         annual_revenue > 0 AND number_of_employees > 0 AND {{ filter_date_range('created_at', date_range) }} AND {{ filter('industry', industry) }}
@@ -105,7 +105,7 @@ charts:
       value:
         format: integer
   k_tam:
-    label: Total Addressable Revenue
+    label: Summed Company Revenue (Once per Lead)
     query: kpis
     type: kpi
     value: total_addressable
@@ -167,8 +167,9 @@ charts:
   segment_note:
     type: callout
     message: >
-      Company size splits our leads more than industry does: Small, Mid-Market, and
-      Enterprise each hold roughly a third of the book, while revenue expectations stay
+      Neither company size nor industry concentrates our leads: Small, Mid-Market, and
+      Enterprise each hold roughly a third of the book and the industries are close to even, while revenue expectations
+      stay
       within a narrow band across every industry.
 
   leads_by_industry_table:
@@ -192,7 +193,7 @@ charts:
           format: integer
           align: right
         total_revenue:
-          label: Total Revenue
+          label: Company Revenue (Once per Lead)
           format: "$.3~s"
           align: right
 

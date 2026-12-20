@@ -46,7 +46,7 @@ queries:
     sql: |
       SELECT
         DATE_TRUNC('WEEK', close_at) AS week,
-        AGG(won_revenue_metric) AS won_revenue
+        AGG(won_amount) AS won_revenue
       FROM main.opportunities
       WHERE
         is_closed AND {{ filter_date_range('close_at', span) }}

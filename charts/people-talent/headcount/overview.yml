@@ -61,7 +61,7 @@ queries:
       WITH months AS (
         SELECT
           DATE_TRUNC('MONTH', hired_at) AS hire_month,
-          AGG(hires) AS hires
+          AGG(worker_count) AS hires
         FROM main.worker_histories
         GROUP BY
           1
@@ -84,7 +84,7 @@ queries:
     sql: |
       SELECT
         department,
-        AGG(headcount) AS headcount
+        AGG(employee_count) AS headcount
       FROM main.employees
       WHERE
         {{ filter('department', department) }}
@@ -97,9 +97,9 @@ queries:
     sql: |
       SELECT
         department,
-        AGG(headcount) AS headcount,
-        AGG(avg_pay) AS avg_pay,
-        AGG(total_pay) AS total_pay
+        AGG(employee_count) AS headcount,
+        ROUND(AGG(avg_pay_rate)) AS avg_pay,
+        ROUND(AGG(total_pay_rate)) AS total_pay
       FROM main.employees
       WHERE
         {{ filter('department', department) }}

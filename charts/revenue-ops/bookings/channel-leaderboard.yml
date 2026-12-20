@@ -29,10 +29,10 @@ queries:
   kpis:
     sql: |
       SELECT
-        AGG(won_revenue) AS won_revenue,
-        AGG(won_cnt) AS won_deals,
-        AGG(win_rate_metric) AS win_rate,
-        AGG(avg_deal_size) AS avg_deal_size
+        ROUND(AGG(won_amount), 0) AS won_revenue,
+        AGG(won_opportunity_count) AS won_deals,
+        ROUND(AGG(win_rate), 4) AS win_rate,
+        ROUND(AGG(avg_won_amount), 0) AS avg_deal_size
       FROM main.opportunities
       WHERE
         {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
@@ -41,9 +41,9 @@ queries:
     sql: |
       SELECT
         lead_source,
-        AGG(won_cnt) AS won_deals,
-        AGG(won_revenue) AS won_amount,
-        AGG(win_rate_metric) AS win_rate
+        AGG(won_opportunity_count) AS won_deals,
+        ROUND(AGG(won_amount), 0) AS won_amount,
+        ROUND(AGG(win_rate), 4) AS win_rate
       FROM main.opportunities
       WHERE
         {{ filter_date_range('close_at', date_range) }}
@@ -56,7 +56,7 @@ queries:
     sql: |
       SELECT
         DATE_TRUNC('MONTH', CAST(close_at AS DATE)) AS month,
-        AGG(won_revenue_metric) AS won_revenue
+        AGG(won_amount) AS won_revenue
       FROM main.opportunities
       WHERE
         is_closed AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
@@ -139,12 +139,12 @@ charts:
 
   top_channel_callout:
     type: callout
-    title: "Revenue rank and win rate part ways below the top"
+    title: "Revenue rank and win rate part ways from the top"
     message: >
       Revenue and efficiency don't rank the same way: the leaderboard beside this
       ranks the seven lead sources by won revenue, and its win-rate column reorders
       them. Some channels buy their revenue with somewhat more opportunities than
-      others, by up to about a fifth.
+      others, by up to about a quarter.
 
   monthly_line:
     title: "Won Revenue by Month, {{ lead_source or 'all channels' }}"

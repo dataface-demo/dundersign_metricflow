@@ -97,7 +97,7 @@ queries:
         SELECT
           CAST(date_trunc('month', t.created_at) AS DATE) AS month,
           COUNT(*) AS tickets,
-          COUNT(CASE WHEN date_diff('hour', t.created_at, solved.solved_at) <= 72 THEN 1 END) AS solved_fast
+          COUNT(CASE WHEN date_diff('minute', t.created_at, solved.solved_at) <= 72 * 60 THEN 1 END) AS solved_fast
         FROM main.tickets t
         LEFT JOIN {{ queries.solved }} ON solved.ticket_id = t.id
         WHERE NULLIF(t.assignee_id, '') IS NOT NULL
@@ -252,7 +252,7 @@ rows:
   - width: "45%"
     title: Solving keeps pace with intake
     text: >
-      The queue moves through the full ticket lifecycle (new, open, pending, solved), so
+      The queue moves through the full ticket lifecycle (open, pending, hold, solved), so
       "backlog" here means tickets created but not yet finally solved; a ticket solved and
       later reopened counts as open again until its last solve. The first
       **{{ queries.flow_summary.one.unassigned_tickets | format(',') }}** tickets were never
@@ -260,11 +260,9 @@ rows:
       }}**,
       and automation closed them a median **{{ queries.flow_summary.one.unassigned_median_days | format('.0f') }}
       days**
-      after opening, which let the backlog build to **{{ queries.flow_summary.one.peak_backlog | format(',') }}**
-      by {{ queries.flow_summary.one.peak_month | format('%B %Y') }}. Once agents worked the queue, solving matched
-      intake
-      month after month and the backlog now sits at **{{ queries.flow_summary.one.latest_backlog | format(',') }}**
-      tickets.
+      after opening. Once agents worked the queue, solving kept pace with intake. The backlog peaked at
+      **{{ queries.flow_summary.one.peak_backlog | format(',') }}** in {{ queries.flow_summary.one.peak_month |
+      format('%B %Y') }} and now sits at **{{ queries.flow_summary.one.latest_backlog | format(',') }}** tickets.
   - solved_fast_line
 
 - cols: [monthly_detail_table]

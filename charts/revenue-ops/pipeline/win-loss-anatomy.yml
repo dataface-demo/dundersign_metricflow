@@ -21,10 +21,10 @@ queries:
   kpis:
     sql: |
       SELECT
-        AGG(total_cnt) AS closed_deals,
-        AGG(win_rate) AS win_rate,
-        AGG(won_revenue_metric) AS won_revenue,
-        AGG(avg_lost_amount) AS avg_lost_amount
+        AGG(closed_opportunity_count) AS closed_deals,
+        ROUND(AGG(win_rate), 4) AS win_rate,
+        AGG(won_amount) AS won_revenue,
+        ROUND(AGG(avg_lost_amount), 2) AS avg_lost_amount
       FROM main.opportunities
       WHERE
         is_closed = TRUE AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
@@ -54,7 +54,7 @@ queries:
     sql: |
       SELECT
         CASE WHEN is_won THEN 'Won' ELSE 'Lost' END AS outcome,
-        AGG(total_cnt) AS deal_count
+        AGG(closed_opportunity_count) AS deal_count
       FROM main.opportunities
       WHERE
         is_closed = TRUE AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
@@ -65,7 +65,7 @@ queries:
     sql: |
       SELECT
         lead_source,
-        AGG(win_rate) AS win_rate
+        ROUND(AGG(win_rate), 4) AS win_rate
       FROM main.opportunities
       WHERE
         is_closed = TRUE AND {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}

@@ -200,8 +200,8 @@ queries:
           WHEN price_id = 'price_professional_annual'
           THEN 'Professional Annual'
         END AS plan,
-        AGG(active_subs) AS active_subs,
-        AGG(plan_mrr) AS plan_mrr
+        AGG(active_subscription_count) AS active_subs,
+        AGG(list_price_mrr) AS plan_mrr
       FROM main.subscriptions
       WHERE
         status = 'active'
@@ -216,7 +216,7 @@ queries:
       WITH new_n AS (
         SELECT
           DATE_TRUNC('MONTH', start_date_at) AS month,
-          AGG(active_subs) AS n
+          AGG(subscription_count) AS n
         FROM main.subscriptions
         WHERE
           {{ filter_date_range('start_date_at', date_range) }}
@@ -225,7 +225,7 @@ queries:
       ), churn_n AS (
         SELECT
           DATE_TRUNC('MONTH', canceled_at) AS month,
-          AGG(active_subs) AS n
+          AGG(canceled_subscription_count) AS n
         FROM main.subscriptions
         WHERE
           status = 'canceled' AND {{ filter_date_range('canceled_at', date_range) }}
@@ -252,14 +252,14 @@ queries:
       WITH new_n AS (
         SELECT
           DATE_TRUNC('MONTH', start_date_at) AS month,
-          AGG(active_subs) AS n_new
+          AGG(subscription_count) AS n_new
         FROM main.subscriptions
         GROUP BY
           1
       ), churn_n AS (
         SELECT
           DATE_TRUNC('MONTH', canceled_at) AS month,
-          AGG(active_subs) AS n_churn
+          AGG(canceled_subscription_count) AS n_churn
         FROM main.subscriptions
         WHERE
           status = 'canceled'

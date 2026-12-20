@@ -33,7 +33,7 @@ queries:
         t.subject,
         t.priority,
         t.created_at,
-        date_diff('hour', t.created_at, solved.solved_at) AS resolution_hours
+        date_diff('minute', t.created_at, solved.solved_at) / 60.0 AS resolution_hours
       FROM main.tickets t
       JOIN {{ queries.solved }} ON solved.ticket_id = t.id
       WHERE NULLIF(t.assignee_id, '') IS NOT NULL
@@ -108,7 +108,7 @@ charts:
     value: median_resolution_hours
     style:
       value:
-        format: number_full
+        format: integer
 
   k_pct_within_24h:
     label: Solved within 24h
@@ -154,6 +154,7 @@ charts:
       columns:
         hours_to_resolve:
           label: Resolution time (hours)
+          format: integer
           align: right
 
 rows:
@@ -174,7 +175,7 @@ rows:
       open and pending while they wait on the customer, and tickets reopened after a solve are only done at their last solve. The
       distribution above shows the real spread. Resolution time is the span from a ticket's creation to
       its final solve. Only tickets an agent was assigned to are counted: the earliest tickets
-      had no agent and were closed by automation weeks later, which would pull every figure up.
+      had no agent and were closed by automation nearly two weeks later, which would pull every figure up.
   - width: "52%"
     rows:
     - cols: [k_resolved, k_avg_hours]

@@ -1,6 +1,6 @@
 title: Bookings & Recurring Revenue
 notes: >
-  Won revenue, run-rate ARR, and win-rate trend: the commercial-outcome view.
+  Won revenue, run-rate ARR, and won-share trend: the commercial-outcome view.
   Note: "Pipeline Created" below is the cumulative value of every opportunity
   opened (won, lost, and still-open), not a current open-pipeline balance.
 
@@ -21,7 +21,7 @@ queries:
              WHERE s.status = 'active') AS current_arr,
           (SELECT COUNT(*) FROM main.subscriptions WHERE status = 'active') AS active_subscriptions,
           (SELECT ROUND(1.0 * COUNT(*) FILTER (WHERE is_won) / NULLIF(COUNT(*), 0), 4)
-             FROM main.opportunities) AS win_rate
+             FROM main.opportunities) AS won_share
       )
       SELECT *, ROUND(current_arr / NULLIF(active_subscriptions, 0)) AS arr_per_subscription
       FROM base
@@ -35,7 +35,7 @@ queries:
       WITH monthly AS (
         SELECT
           DATE_TRUNC('MONTH', date) AS month,
-          AGG(won) AS won
+          AGG(won_amount_by_created_date) AS won
         FROM main_serving.daily_metrics
         GROUP BY
           1
@@ -58,7 +58,7 @@ queries:
     sql: |
       SELECT
         DATE_TRUNC('MONTH', created_at) AS month,
-        AGG(win_rate) AS win_rate
+        ROUND(AGG(won_opportunity_share), 4) AS won_share
       FROM main.opportunities
       WHERE
         {{ filter_date_range('created_at', date_range) }}
@@ -82,7 +82,7 @@ queries:
     sql: |
       SELECT
         DATE_TRUNC('MONTH', date) AS month,
-        AGG(net_new_subs) AS net_new_subs
+        AGG(surviving_subscriptions_started) AS net_new_subs
       FROM main_serving.daily_metrics
       WHERE
         {{ filter_date_range('date', date_range) }}
@@ -96,9 +96,9 @@ queries:
       WITH dm AS (
         SELECT
           DATE_TRUNC('MONTH', date) AS month,
-          AGG(won) AS won,
-          AGG(pipeline_created) AS pipeline_created,
-          AGG(net_new_subs) AS net_new_subs
+          AGG(won_amount_by_created_date) AS won,
+          AGG(pipeline_amount_created) AS pipeline_created,
+          AGG(surviving_subscriptions_started) AS net_new_subs
         FROM main_serving.daily_metrics
         WHERE
           {{ filter_date_range('date', date_range) }}
@@ -107,8 +107,8 @@ queries:
       ), wr AS (
         SELECT
           DATE_TRUNC('MONTH', created_at) AS month,
-          AGG(won_cnt) AS won_cnt,
-          AGG(total_cnt) AS total_cnt
+          AGG(won_opportunity_count) AS won_cnt,
+          AGG(opportunity_count) AS total_cnt
         FROM main.opportunities
         WHERE
           {{ filter_date_range('created_at', date_range) }}
@@ -119,7 +119,7 @@ queries:
         dm.month AS month,
         ROUND(dm.won) AS won_revenue,
         ROUND(dm.pipeline_created) AS pipeline_created,
-        ROUND(1.0 * wr.won_cnt / NULLIF(wr.total_cnt, 0), 4) AS win_rate,
+        ROUND(1.0 * wr.won_cnt / NULLIF(wr.total_cnt, 0), 4) AS won_share,
         dm.net_new_subs
       FROM dm
       LEFT JOIN wr
@@ -158,10 +158,10 @@ charts:
     type: kpi
     value: active_subscriptions
   k_win_rate:
-    label: Win Rate
+    label: Won Share
     query: kpis
     type: kpi
-    value: win_rate
+    value: won_share
     style:
       value:
         format: percent_whole
@@ -175,7 +175,7 @@ charts:
         format: currency_whole
 
   cumulative_won_area:
-    title: Cumulative Won Revenue
+    title: Cumulative Won Revenue, by Opportunity Created Date
     query: cumulative_won
     type: area
     x: month
@@ -189,11 +189,11 @@ charts:
           format: currency_whole
 
   win_rate_line:
-    title: Opportunity Win Rate by Month
+    title: Won Share of Opportunities by Month
     query: win_rate_monthly
     type: line
     x: month
-    y: win_rate
+    y: won_share
     style:
       axis_y:
         labels:
@@ -212,14 +212,14 @@ charts:
             template: "{{ '{:.0%}'.format(percent) }} {{ color }}\n${{ '{:,.0f}'.format(value) }}"
 
   net_new_subs_bar:
-    title: Net New Subscriptions by Month
+    title: Surviving Subscriptions by Start Month
     query: net_new_subs
     type: bar
     x: month
     y: net_new_subs
 
   monthly_detail_table:
-    title: Monthly Revenue Detail
+    title: Monthly Revenue Detail, by Opportunity Created Date
     query: monthly_table
     type: table
     style:
@@ -234,8 +234,8 @@ charts:
           label: Pipeline
           format: currency_whole
           align: right
-        win_rate:
-          label: Win Rate
+        won_share:
+          label: Won Share
           format: percent_whole
           align: right
           scale:
@@ -243,7 +243,7 @@ charts:
               palette: dbt-div-crimson-green
               hinge: auto
         net_new_subs:
-          label: Net New
+          label: Started, Not Canceled
           align: right
 
 rows:
@@ -262,12 +262,10 @@ rows:
   - width: "42%"
     text: |
       Won revenue has climbed steadily from zero across the period (the cumulative curve
-      above traces the full ramp), closing at a solid win rate as the sales motion matured
+      above traces the full ramp), closing at a solid won share of opportunities as the sales motion matured
       (recent months read lower only because their deals are still open). The active
       subscription book and its current ARR are captured in the KPI tiles alongside; by
-      revenue the monthly plan outweighs the annual plan, and monthly subscribers also
-      outnumber annual subscribers by count. The monthly plan carries a higher price
-      per seat than the annual plan, so it dominates both count and revenue.
+      revenue the monthly plan outweighs the annual plan, though annual subscribers slightly outnumber monthly ones. The monthly plan carries a higher price per seat than the annual plan, so it leads on revenue with fewer subscriptions.
   - width: "58%"
     rows:
     - cols: [k_won, k_arr, k_pipeline]

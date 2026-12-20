@@ -29,60 +29,53 @@ queries:
     sql: |
       WITH ticket_months AS (
         SELECT
-          AGG(first_full) AS first_full,
-          AGG(last_partial) AS last_partial
+          date_trunc('month', MIN(created_at)) + INTERVAL 1 MONTH AS first_full,
+          date_trunc('month', MAX(created_at))                    AS last_partial
         FROM main.tickets
-      ), reopened AS (
-        SELECT
-          ticket_id
+      ),
+      reopened AS (
+        SELECT ticket_id
         FROM main.ticket_events
-        WHERE
-          field_name = 'status' AND value = 'solved'
-        GROUP BY
-          1
-        HAVING
-          COUNT(*) > 1
+        WHERE field_name = 'status' AND value = 'solved'
+        GROUP BY 1
+        HAVING COUNT(*) > 1
       )
       SELECT
         COUNT(*) AS tickets,
         COUNT(CASE WHEN status <> 'solved' THEN 1 END) AS unsolved_tickets,
-        (
-          SELECT
-            ROUND(1.0 * COUNT(*) / COUNT(DISTINCT DATE_TRUNC('MONTH', created_at)), 1)
-          FROM main.tickets, ticket_months
-          WHERE
-            created_at >= ticket_months.first_full
-            AND created_at < ticket_months.last_partial
-        ) AS avg_monthly_volume,
+        (SELECT ROUND(1.0 * COUNT(*) / NULLIF(COUNT(DISTINCT date_trunc('month', created_at)), 0), 1)
+           FROM main.tickets, ticket_months
+           WHERE created_at >= ticket_months.first_full
+             AND created_at <  ticket_months.last_partial
+             AND {{ filter_date_range('created_at', date_range) }}
+             AND {{ filter('ticket_type', ticket_type) }}
+             AND {{ filter('via_channel', channel) }}) AS avg_monthly_volume,
         ROUND(1.0 * COUNT(reopened.ticket_id) / COUNT(*), 4) AS reopen_rate
       FROM main.tickets
-      LEFT JOIN reopened
-        ON reopened.ticket_id = tickets.id
-      WHERE
-        {{ filter_date_range('created_at', date_range) }} AND {{ filter('ticket_type', ticket_type) }} AND {{ filter('via_channel', channel) }}
+      LEFT JOIN reopened ON reopened.ticket_id = tickets.id
+      WHERE {{ filter_date_range('created_at', date_range) }}
+        AND {{ filter('ticket_type', ticket_type) }}
+        AND {{ filter('via_channel', channel) }}
 
   monthly_volume:
     sql: |
       WITH ticket_months AS (
         SELECT
-          AGG(first_full) AS first_full,
-          AGG(last_partial) AS last_partial
+          date_trunc('month', MIN(created_at)) + INTERVAL 1 MONTH AS first_full,
+          date_trunc('month', MAX(created_at))                    AS last_partial
         FROM main.tickets
       )
       SELECT
-        DATE_TRUNC('MONTH', created_at) AS month,
+        date_trunc('month', created_at) AS month,
         COUNT(*) AS tickets_created
       FROM main.tickets, ticket_months
-      WHERE
-        created_at >= ticket_months.first_full
-        AND created_at < ticket_months.last_partial
+      WHERE created_at >= ticket_months.first_full
+        AND created_at <  ticket_months.last_partial
         AND {{ filter_date_range('created_at', date_range) }}
         AND {{ filter('ticket_type', ticket_type) }}
         AND {{ filter('via_channel', channel) }}
-      GROUP BY
-        1
-      ORDER BY
-        1
+      GROUP BY 1
+      ORDER BY 1
 
   type_mix:
     sql: |
@@ -128,29 +121,22 @@ queries:
       the median.
     sql: |
       WITH first_reply AS (
-        SELECT
-          ticket_id,
-          AGG(replied_at) AS replied_at
+        SELECT ticket_id, MIN(created_at) AS replied_at
         FROM main.ticket_comments
-        WHERE
-          person_id IS NULL AND is_public
-        GROUP BY
-          1
+        WHERE person_id IS NULL AND is_public
+        GROUP BY 1
       )
       SELECT
         t.via_channel AS channel,
         COUNT(*) AS tickets,
         COUNT(CASE WHEN t.status <> 'solved' THEN 1 END) AS unsolved,
-        MEDIAN(DATE_DIFF('MINUTE', t.created_at, r.replied_at)) AS median_first_reply_minutes
-      FROM main.tickets AS t
-      LEFT JOIN first_reply AS r
-        ON r.ticket_id = t.id
-      WHERE
-        {{ filter_date_range('t.created_at', date_range) }} AND {{ filter('t.ticket_type', ticket_type) }}
-      GROUP BY
-        1
-      ORDER BY
-        median_first_reply_minutes DESC
+        MEDIAN(date_diff('minute', t.created_at, r.replied_at)) AS median_first_reply_minutes
+      FROM main.tickets t
+      LEFT JOIN first_reply r ON r.ticket_id = t.id
+      WHERE {{ filter_date_range('t.created_at', date_range) }}
+        AND {{ filter('t.ticket_type', ticket_type) }}
+      GROUP BY 1
+      ORDER BY median_first_reply_minutes DESC
 
   slowest_channel:
     sql: |-

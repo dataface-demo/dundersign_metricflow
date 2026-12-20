@@ -11,12 +11,12 @@ queries:
   latest_kpis:
     sql: |
       SELECT
-        AGG(active_users_metric) AS active_users,
-        AGG(docs_completed) AS docs_completed,
-        AGG(tickets_created_metric) AS tickets_created,
-        AGG(pipeline_created) AS pipeline_amount,
-        AGG(won) AS won_amount,
-        AGG(resolution_rate) AS resolution_rate
+        AGG(active_user_days) AS active_users,
+        AGG(documents_completed_by_created_date) AS docs_completed,
+        AGG(created_ticket_count) AS tickets_created,
+        AGG(pipeline_amount_created) AS pipeline_amount,
+        AGG(won_amount_by_created_date) AS won_amount,
+        ROUND(AGG(created_ticket_resolution_rate), 3) AS resolution_rate
       FROM main_serving.daily_metrics
       WHERE
         date >= (
@@ -36,12 +36,12 @@ queries:
     sql: |
       WITH bounds AS (
         SELECT
-          AGG(first_full) AS first_full,
-          AGG(current_month) AS last_partial
+          date_trunc('month', MIN(date)) + INTERVAL 1 MONTH AS first_full,
+          date_trunc('month', MAX(date))                    AS last_partial
         FROM main_serving.daily_metrics
       )
       SELECT
-        DATE_TRUNC('MONTH', date) AS month,
+        date_trunc('month', date) AS month,
         SUM(active_users) AS active_users,
         SUM(documents_completed) AS docs_completed,
         SUM(tickets_created) AS tickets_created,
@@ -49,28 +49,26 @@ queries:
         SUM(won_amount) AS won_amount,
         ROUND(1.0 * SUM(tickets_resolved) / NULLIF(SUM(tickets_created), 0), 3) AS resolution_rate
       FROM main_serving.daily_metrics, bounds
-      WHERE
-        date >= bounds.first_full AND date < bounds.last_partial AND {{ filter_date_range('date', date_range) }}
-      GROUP BY
-        1
-      ORDER BY
-        1
+      WHERE date >= bounds.first_full AND date < bounds.last_partial
+        AND {{ filter_date_range('date', date_range) }}
+      GROUP BY 1
+      ORDER BY 1
 
 charts:
   kpi_active_users:
-    label: Active Users (Last Month)
+    label: Active User-Days (Last Month)
     query: latest_kpis
     type: kpi
     value: active_users
 
   kpi_docs_completed:
-    label: Documents Completed (Last Month)
+    label: Last Month's Documents, Since Completed
     query: latest_kpis
     type: kpi
     value: docs_completed
 
   kpi_pipeline:
-    label: Pipeline (Last Month)
+    label: Pipeline Created (Last Month)
     query: latest_kpis
     type: kpi
     value: pipeline_amount
@@ -79,7 +77,7 @@ charts:
         format: currency_whole
 
   kpi_won:
-    label: Won Revenue (Last Month)
+    label: Won from Last Month's Opportunities
     query: latest_kpis
     type: kpi
     value: won_amount
@@ -88,7 +86,7 @@ charts:
         format: currency_whole
 
   kpi_resolution_rate:
-    label: Ticket Resolution Rate (Last Month)
+    label: Last Month's Tickets, Since Resolved
     query: latest_kpis
     type: kpi
     value: resolution_rate
@@ -103,7 +101,7 @@ charts:
     value: tickets_created
 
   active_users_trend:
-    title: Active Users
+    title: Active User-Days
     notes: Product engagement, monthly.
     query: monthly
     type: area
@@ -124,13 +122,14 @@ charts:
 
   engagement_vs_support:
     title: Product Activity vs. Support Load
-    notes: Each point is one month, document completions against tickets opened, sized by active users.
+    notes: Each point is one month, documents created that month and since completed against tickets opened,
+      sized by active user-days.
     query: monthly
     type: scatter
     x: docs_completed
     y: tickets_created
     size: active_users
-    x_label: Documents Completed
+    x_label: Documents Created, Since Completed
     y_label: Tickets Created
 
   monthly_detail_table:
@@ -140,17 +139,17 @@ charts:
     style:
       columns:
         active_users:
-          label: Active Users
+          label: Active User-Days
           align: right
         docs_completed:
-          label: Completed
+          label: Created, Since Completed
           align: right
         pipeline_amount:
           label: Pipeline
           format: currency_whole
           align: right
         won_amount:
-          label: Won
+          label: Won, by Created Month
           format: currency_whole
           align: right
         resolution_rate:
@@ -175,13 +174,13 @@ rows:
   - width: "42%"
     title: Reading the pulse
     text: >
-      Four independent signals anchor this board: how many people are active in the
-      product, how much they're completing, what sales is generating in pipeline, and
+      Four independent signals anchor this board: how many user-days of activity the product sees, how many of the
+      documents created are since completed, what sales is generating in pipeline, and
       how the support queue is absorbing the load. None of these move in lockstep:
       pipeline is the noisiest line here, spiking early and then oscillating without a
-      clear trend, while active users have climbed substantially over the same span.
+      clear trend, while active user-days have climbed substantially over the same span.
       In the scatter above, ticket volume climbs with product activity through the
-      ramp, then holds in a fairly narrow band while document completions swing more
+      ramp, then holds in a fairly narrow band while completed documents, by creation month, swing more
       widely, so support load per unit of activity is easing rather than growing.
   - width: "58%"
     rows:

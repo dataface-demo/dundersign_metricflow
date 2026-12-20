@@ -20,8 +20,8 @@ queries:
   workload_kpis:
     sql: |
       SELECT
-        AGG(open_tickets) AS open_tickets,
-        AGG(solved_tickets) AS solved_tickets,
+        AGG(open_ticket_count) AS open_tickets,
+        AGG(solved_ticket_count) AS solved_tickets,
         ROUND(
           AVG(
             CASE
@@ -46,7 +46,7 @@ queries:
   agent_count:
     sql: |
       SELECT
-        AGG(agents_on_record) AS agents_on_record
+        AGG(support_agent_count) AS agents_on_record
       FROM main.employees
       WHERE
         NOT NULLIF(zendesk_user_id, '') IS NULL
