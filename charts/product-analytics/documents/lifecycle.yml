@@ -10,9 +10,9 @@ queries:
   kpis:
     sql: |
       SELECT
-        AGG(total_documents) AS total_documents,
-        AGG(pending_documents) AS pending_documents,
-        AGG(completion_rate) AS completion_rate,
+        AGG(document_count) AS total_documents,
+        AGG(awaiting_signature_document_count) AS pending_documents,
+        ROUND(AGG(document_completion_rate), 4) AS completion_rate,
         COUNT(*) FILTER(WHERE
           status = 'sent'
           AND DATE_DIFF('DAY', sent_at, (
@@ -33,8 +33,8 @@ queries:
       WITH monthly AS (
         SELECT
           DATE_TRUNC('MONTH', created_at) AS month,
-          AGG(total_documents) AS created,
-          AGG(completed) AS completed
+          AGG(document_count) AS created,
+          AGG(completed_document_count) AS completed
         FROM main.documents
         GROUP BY
           1
@@ -95,8 +95,8 @@ queries:
       WITH monthly AS (
         SELECT
           DATE_TRUNC('MONTH', created_at) AS month,
-          AGG(total_documents) AS created,
-          AGG(completed) AS completed
+          AGG(document_count) AS created,
+          AGG(completed_document_count) AS completed
         FROM main.documents
         GROUP BY
           1

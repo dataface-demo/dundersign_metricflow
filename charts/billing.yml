@@ -1,27 +1,47 @@
 title: Billing by industry
 notes: |
   Every query here reads the MetricFlow bundle in `semantics/`. `AGG()` aggregates a
-  dataset calculation, `account.industry` follows a relationship, and `billing` is a
-  constellation that joins invoices and charges on account and month without fan-out.
+  governed metric, `account.industry` follows a relationship instead of a join, and
+  `billing` is a constellation: it reads invoices and charge attempts together on
+  account and month, though an invoice can take a second attempt.
+
+  The `No matched account` row holds charge attempts whose Stripe customer never
+  became a customer company. All of them failed, and they are more than half of the
+  failed amount, so the board keeps them in view.
+
+  Collected runs $90 above invoiced: six charges succeeded outside any invoice.
 queries:
   by_industry:
     type: sql
     source: db
     sql: |
-      SELECT account.industry AS industry,
-             AGG(invoiced_total) AS invoiced,
-             AGG(paid_total) AS paid,
-             AGG(collection_rate) AS collection_rate
-      FROM invoices
+      SELECT COALESCE(account.industry, 'No matched account') AS industry,
+             AGG(invoiced_amount) AS invoiced,
+             AGG(collected_amount) AS collected,
+             AGG(failed_charge_amount) AS failed_attempts,
+             AGG(refunded_amount) AS refunded,
+             AGG(net_collected_amount) AS net_collected
+      FROM billing
       GROUP BY 1
       ORDER BY 2 DESC
+  charge_success:
+    type: sql
+    source: db
+    sql: |
+      SELECT COALESCE(account.industry, 'No matched account') AS industry,
+             AGG(charge_attempt_count) AS charge_attempts,
+             AGG(charge_success_rate) AS charge_success_rate
+      FROM main.charges
+      GROUP BY 1
+      ORDER BY 3
   monthly:
     type: sql
     source: db
     sql: |
       SELECT month,
-             AGG(invoiced_total) AS invoiced,
-             AGG(charged_amount) AS charged
+             AGG(invoiced_amount) AS invoiced,
+             AGG(collected_amount) AS collected,
+             AGG(failed_charge_amount) AS failed_attempts
       FROM billing
       GROUP BY 1
       ORDER BY 1
@@ -33,16 +53,23 @@ charts:
     x: industry
     y: invoiced
   collection:
-    title: Collection rate
+    title: Invoiced, collected, failed attempts, and refunds by industry
     query: by_industry
     type: table
+  charge_success:
+    title: Share of charge attempts that succeed
+    query: charge_success
+    type: bar
+    x: industry
+    y: charge_success_rate
   monthly:
-    title: Invoiced and charged by month
+    title: Invoiced, collected, and failed attempts by month
     query: monthly
     type: line
     x: month
-    y: [invoiced, charged]
+    y: [invoiced, collected, failed_attempts]
 rows:
 - invoiced
 - collection
+- charge_success
 - monthly

@@ -6,14 +6,14 @@ queries:
     sql: |
       SELECT
         CAST(DATE_TRUNC('MONTH', date) AS DATE) AS month,
-        AGG(genuine_signups) AS genuine_signups,
-        AGG(junk_signups_metric) AS junk_signups,
-        AGG(documents) AS documents,
-        AGG(pipeline_created) AS pipeline,
-        AGG(won) AS won,
-        AGG(tickets_created_metric) AS tickets,
-        AGG(tickets_resolved_metric) AS tickets_resolved,
-        AGG(tickets_unresolved) AS tickets_unresolved
+        AGG(genuine_signup_count) AS genuine_signups,
+        AGG(junk_signup_count) AS junk_signups,
+        AGG(created_document_count) AS documents,
+        AGG(pipeline_amount_created) AS pipeline,
+        AGG(won_amount_by_created_date) AS won,
+        AGG(created_ticket_count) AS tickets,
+        AGG(created_tickets_resolved) AS tickets_resolved,
+        AGG(created_tickets_unresolved) AS tickets_unresolved
       FROM main_serving.daily_metrics
       GROUP BY
         1
@@ -48,15 +48,15 @@ queries:
       )
       ORDER BY month, ord
   pipeline_months:
-    notes: Each month's opportunities, the amount won, its win rate, and the median monthly win rate applied
-      to its pipeline, drawn as a tick per bar.
+    notes: Each month's opportunities, the amount won, the share of its pipeline amount won, and the median
+      monthly share applied to its pipeline, drawn as a tick per bar.
     sql: |
       WITH rates AS (SELECT MEDIAN(1.0 * won / pipeline) AS median_rate FROM {{ queries.monthly }})
       SELECT
         month,
         pipeline AS total_opportunities,
         won,
-        1.0 * won / pipeline AS win_rate,
+        1.0 * won / pipeline AS won_share,
         pipeline * rates.median_rate AS median_won,
         rates.median_rate
       FROM {{ queries.monthly }}
@@ -66,7 +66,7 @@ queries:
       total_opportunities: currency_whole
       won: currency_whole
       median_won: currency_whole
-      win_rate: percent_whole
+      won_share: percent_whole
   tickets_long:
     sql: |
       SELECT month, 'Resolved' AS state, tickets_resolved AS tickets FROM {{ queries.monthly }}
@@ -78,16 +78,18 @@ queries:
     sql: |
       WITH bounds AS (
         SELECT
-          AGG(last_date) AS last_date,
-          AGG(end_month) AS end_month
+          MAX(date) AS last_date,
+          CAST(date_trunc('quarter', MAX(date) + 1) AS DATE) AS end_month
         FROM main_serving.daily_metrics
-      ), m AS (
+      ),
+      m AS (
         SELECT
           monthly_all.*,
-          DATE_DIFF('MONTH', monthly_all.month, bounds.end_month) AS months_back
+          date_diff('month', monthly_all.month, bounds.end_month) AS months_back
         FROM {{ queries.monthly_all }}
         CROSS JOIN bounds
-      ), t AS (
+      ),
+      t AS (
         SELECT
           SUM(genuine_signups) AS genuine_signups,
           SUM(junk_signups) AS junk_signups,
@@ -109,8 +111,8 @@ queries:
       SELECT
         t.*,
         bounds.last_date,
-        CAST(bounds.end_month - INTERVAL '3' MONTH AS DATE) AS recent_quarter,
-        CAST(bounds.end_month - INTERVAL '6' MONTH AS DATE) AS prior_quarter,
+        CAST(bounds.end_month - INTERVAL 3 MONTH AS DATE) AS recent_quarter,
+        CAST(bounds.end_month - INTERVAL 6 MONTH AS DATE) AS prior_quarter,
         1.0 * tickets_resolved / tickets AS resolved_rate,
         1.0 * won / pipeline AS won_share,
         1.0 * tickets_resolved / tickets AS resolved_share,
@@ -126,7 +128,7 @@ queries:
       documents: integer
       pipeline: currency_whole
       won: currency_whole
-      resolved_rate: percent_whole
+      resolved_rate: percent
       signups_change: percent_delta
       documents_change: percent_delta
       pipeline_change: percent_delta
@@ -141,7 +143,7 @@ queries:
       WITH u AS (
         SELECT
           company_name,
-          AGG(signups) AS users
+          AGG(user_count) AS users
         FROM main.users
         WHERE
           NOT is_junk
@@ -233,9 +235,9 @@ queries:
   ticket_state:
     sql: |
       SELECT
-        AGG(open_tickets) AS unsolved_tickets,
-        AGG(solved_tickets) AS solved_tickets,
-        AGG(urgent_unresolved) AS urgent_unresolved,
+        AGG(open_ticket_count) AS unsolved_tickets,
+        AGG(solved_ticket_count) AS solved_tickets,
+        AGG(open_urgent_ticket_count) AS urgent_unresolved,
         COUNT(
           CASE
             WHEN NOT status IN ('solved', 'closed')
@@ -262,7 +264,7 @@ queries:
         GROUP BY 1
       ),
       resolved AS (
-        SELECT date_diff('hour', t.created_at, solved.solved_at) AS resolution_hours
+        SELECT date_diff('minute', t.created_at, solved.solved_at) / 60.0 AS resolution_hours
         FROM main.tickets t
         JOIN solved ON solved.ticket_id = t.id
         WHERE NULLIF(t.assignee_id, '') IS NOT NULL
@@ -299,10 +301,10 @@ charts:
     type: kpi
     query: summary
     value: won
-    label: Won revenue
+    label: Won, by created month
     support:
       value: won_change
-      label: quarter over quarter
+      label: QoQ, deals still open
   kpi_resolved:
     type: kpi
     query: summary
@@ -379,7 +381,7 @@ charts:
     - type: line
       query: pipeline_months
       y: median_won
-      label: Median win rate
+      label: Median won share
       style:
         marks:
           line:
@@ -387,9 +389,9 @@ charts:
             connect: false
     support_table:
     - aggregate: max
-      source: win_rate
+      source: won_share
       format: percent_whole
-      label: Win rate
+      label: Won share of pipeline
   top_companies_table:
     type: table
     query: company_rows
@@ -494,7 +496,7 @@ rows:
 - cols:
   - width: 33.3%
     text: |
-      **Data through {{ queries.summary.one.last_date | format('%B %-d, %Y') }}.** Genuine signups were {{ queries.summary.one.signups_recent | format(',') }} in {{ queries.summary.one.recent_quarter | format('Q%q %Y') }} against {{ queries.summary.one.signups_prior | format(',') }} in {{ queries.summary.one.prior_quarter | format('Q%q %Y') }}, while documents went from {{ queries.summary.one.documents_prior | format(',') }} to {{ queries.summary.one.documents_recent | format(',') }}. Sales has opened {{ queries.summary.one.pipeline | format('$,.0f') }} of pipeline and won {{ queries.summary.one.won | format('$,.0f') }}, {{ queries.summary.one.won_share | format('.0%') }} of it. Support has resolved {{ queries.summary.one.resolved_share | format('.0%') }} of tickets; {{ queries.ticket_state.one.urgent_unresolved }} urgent tickets remain unresolved.
+      **Data through {{ queries.summary.one.last_date | format('%B %-d, %Y') }}.** Genuine signups were {{ queries.summary.one.signups_recent | format(',') }} in {{ queries.summary.one.recent_quarter | format('Q%q %Y') }} against {{ queries.summary.one.signups_prior | format(',') }} in {{ queries.summary.one.prior_quarter | format('Q%q %Y') }}, while documents went from {{ queries.summary.one.documents_prior | format(',') }} to {{ queries.summary.one.documents_recent | format(',') }}. Sales has opened {{ queries.summary.one.pipeline | format('$,.0f') }} of pipeline and won {{ queries.summary.one.won | format('$,.0f') }}, {{ queries.summary.one.won_share | format('.0%') }} of it. Support has resolved {{ queries.summary.one.resolved_share | format('.1%') }} of tickets. Urgent tickets still unresolved: {{ queries.ticket_state.one.urgent_unresolved }}.
   - width: 66.7%
     cols:
     - won_revenue_kpi
@@ -669,7 +671,7 @@ rows:
     - one_users
     - one_tickets_kpi
     - text: |
-        Pick a company to narrow this section; everything above stays whole-company. Pipeline is not shown here because the sales metrics carry no company field.
+        Pick a company to narrow this section; everything above stays whole-company. Pipeline is not shown here; this section follows product usage and support.
   - width: 66.7%
     rows:
     - one_trend

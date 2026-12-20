@@ -14,9 +14,9 @@ queries:
   kpis:
     sql: |
       SELECT
-        AGG(won_revenue) AS won_revenue,
-        AGG(won_cnt) AS won_deals,
-        AGG(win_rate_metric) AS win_rate
+        ROUND(AGG(won_amount), 0) AS won_revenue,
+        AGG(won_opportunity_count) AS won_deals,
+        ROUND(AGG(win_rate), 4) AS win_rate
       FROM main.opportunities
       WHERE
         {{ filter_date_range('close_at', date_range) }}
@@ -24,8 +24,8 @@ queries:
   open_kpi:
     sql: |
       SELECT
-        AGG(open_pipeline) AS open_pipeline,
-        AGG(total_cnt) AS open_deals
+        ROUND(AGG(open_pipeline_amount), 0) AS open_pipeline,
+        AGG(open_opportunity_count) AS open_deals
       FROM main.opportunities
       WHERE
         NOT is_closed
@@ -34,10 +34,10 @@ queries:
     sql: |
       SELECT
         owner_name,
-        AGG(won_cnt) AS won_deals,
-        AGG(won_revenue) AS won_amount,
-        AGG(win_rate_metric) AS win_rate,
-        AGG(open_deals) AS open_deals
+        AGG(won_opportunity_count) AS won_deals,
+        ROUND(AGG(won_amount), 0) AS won_amount,
+        ROUND(AGG(win_rate), 4) AS win_rate,
+        AGG(open_opportunity_count) AS open_deals
       FROM main.opportunities
       WHERE
         {{ filter_date_range('close_at', date_range) }}
@@ -53,7 +53,7 @@ queries:
     sql: |
       SELECT
         owner_name,
-        AGG(won_revenue) AS won_amount
+        ROUND(AGG(won_amount), 0) AS won_amount
       FROM main.opportunities
       WHERE
         {{ filter_date_range('close_at', date_range) }}
@@ -69,8 +69,8 @@ queries:
     sql: |
       SELECT
         owner_name,
-        AGG(open_pipeline) AS open_amount,
-        AGG(total_cnt) AS open_deals
+        ROUND(AGG(open_pipeline_amount), 0) AS open_amount,
+        AGG(open_opportunity_count) AS open_deals
       FROM main.opportunities
       WHERE
         NOT is_closed
@@ -83,8 +83,8 @@ queries:
     sql: |
       SELECT
         owner_name,
-        AGG(win_rate_metric) AS win_rate,
-        AGG(closed_deals) AS closed_deals
+        ROUND(AGG(win_rate), 4) AS win_rate,
+        AGG(closed_opportunity_count) AS closed_deals
       FROM main.opportunities
       GROUP BY
         1
@@ -98,7 +98,7 @@ queries:
     sql: |
       SELECT
         lead_source,
-        AGG(won_revenue) AS won_amount
+        ROUND(AGG(won_amount), 0) AS won_amount
       FROM main.opportunities
       WHERE
         {{ filter_date_range('close_at', date_range) }}
@@ -111,7 +111,7 @@ queries:
     sql: |
       SELECT
         DATE_TRUNC('MONTH', close_at) AS month,
-        AGG(won_revenue_metric) AS won_revenue
+        AGG(won_amount) AS won_revenue
       FROM main.opportunities
       WHERE
         is_closed AND {{ filter_date_range('close_at', date_range) }}

@@ -24,14 +24,10 @@ queries:
       comment (null while unanswered). Tickets with no assignee predate the support desk and are left out.
     sql: |
       WITH first_reply AS (
-        SELECT
-          ticket_id,
-          AGG(replied_at) AS replied_at
+        SELECT ticket_id, MIN(created_at) AS replied_at
         FROM main.ticket_comments
-        WHERE
-          person_id IS NULL AND is_public
-        GROUP BY
-          1
+        WHERE person_id IS NULL AND is_public
+        GROUP BY 1
       )
       SELECT
         t.id AS ticket_id,
@@ -39,12 +35,10 @@ queries:
         t.priority,
         t.via_channel,
         t.created_at,
-        DATE_DIFF('MINUTE', t.created_at, r.replied_at) AS first_reply_minutes
-      FROM main.tickets AS t
-      LEFT JOIN first_reply AS r
-        ON r.ticket_id = t.id
-      WHERE
-        NOT NULLIF(t.assignee_id, '') IS NULL
+        date_diff('minute', t.created_at, r.replied_at) AS first_reply_minutes
+      FROM main.tickets t
+      LEFT JOIN first_reply r ON r.ticket_id = t.id
+      WHERE NULLIF(t.assignee_id, '') IS NOT NULL
         AND {{ filter_date_range('t.created_at', date_range) }}
         AND {{ filter('t.priority', priority) }}
         AND {{ filter('t.via_channel', via_channel) }}
@@ -96,13 +90,12 @@ queries:
       WITH policy AS (
         SELECT
           ticket_id,
-          AGG(sla_policy) AS sla_policy,
-          AGG(target_minutes) AS target_minutes
+          MAX(CASE WHEN field_name = 'sla_policy' THEN value END) AS sla_policy,
+          MAX(CASE WHEN field_name = 'first_reply_time'
+                   THEN CAST(regexp_extract(value, '"minutes": ([0-9]+)', 1) AS INTEGER) END) AS target_minutes
         FROM main.ticket_events
-        WHERE
-          field_name IN ('sla_policy', 'first_reply_time')
-        GROUP BY
-          1
+        WHERE field_name IN ('sla_policy', 'first_reply_time')
+        GROUP BY 1
       )
       SELECT
         first_response.priority,
@@ -111,22 +104,11 @@ queries:
         COUNT(CASE WHEN first_response.first_reply_minutes <= p.target_minutes THEN 1 END) AS met,
         1.0 * COUNT(CASE WHEN first_response.first_reply_minutes <= p.target_minutes THEN 1 END) / COUNT(*) AS share_met
       FROM {{ queries.first_response }}
-      JOIN policy AS p
-        ON p.ticket_id = first_response.ticket_id
-      WHERE
-        p.sla_policy = 'Premium SLA' AND NOT first_response.first_reply_minutes IS NULL
-      GROUP BY
-        1
-      ORDER BY
-        CASE first_response.priority
-          WHEN 'urgent'
-          THEN 1
-          WHEN 'high'
-          THEN 2
-          WHEN 'normal'
-          THEN 3
-          ELSE 4
-        END
+      JOIN policy p ON p.ticket_id = first_response.ticket_id
+      WHERE p.sla_policy = 'Premium SLA'
+        AND first_response.first_reply_minutes IS NOT NULL
+      GROUP BY 1
+      ORDER BY CASE first_response.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END
 
   premium_total:
     sql: |

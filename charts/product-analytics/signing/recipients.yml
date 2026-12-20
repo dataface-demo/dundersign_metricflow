@@ -16,10 +16,10 @@ queries:
   kpis:
     sql: |
       SELECT
-        AGG(total_recipients) AS total_recipients,
-        AGG(view_rate) AS view_rate,
-        AGG(sign_rate_metric) AS sign_rate,
-        AGG(avg_hours_to_sign) AS avg_hours_to_sign
+        AGG(recipient_count) AS total_recipients,
+        ROUND(AGG(recipient_view_rate), 4) AS view_rate,
+        ROUND(AGG(recipient_sign_rate), 4) AS sign_rate,
+        ROUND(AGG(avg_hours_from_view_to_sign), 1) AS avg_hours_to_sign
       FROM main.document_recipients
       WHERE
         {{ filter_date_range('sent_at', date_range) }} AND {{ filter('recipient_role', recipient_role) }}
@@ -29,7 +29,7 @@ queries:
       WITH doc_recip AS (
         SELECT
           document_id,
-          AGG(total_recipients) AS n_recipients
+          AGG(recipient_count) AS n_recipients
         FROM main.document_recipients
         WHERE
           {{ filter_date_range('sent_at', date_range) }}
@@ -54,7 +54,7 @@ queries:
       SELECT
         recipient_role,
         'View Rate' AS metric,
-        AGG(view_rate) AS rate
+        ROUND(AGG(recipient_view_rate), 4) AS rate
       FROM main.document_recipients
       WHERE
         {{ filter_date_range('sent_at', date_range) }}
@@ -90,10 +90,10 @@ queries:
     sql: |
       SELECT
         recipient_role,
-        AGG(total_recipients) AS total_recipients,
-        AGG(view_rate_metric) AS view_rate,
-        AGG(sign_rate_metric_2) AS sign_rate,
-        AGG(avg_hours_to_sign) AS avg_hours_to_sign
+        AGG(recipient_count) AS total_recipients,
+        AGG(recipient_view_rate) AS view_rate,
+        AGG(recipient_sign_rate) AS sign_rate,
+        ROUND(AGG(avg_hours_from_view_to_sign), 1) AS avg_hours_to_sign
       FROM main.document_recipients
       WHERE
         {{ filter_date_range('sent_at', date_range) }}
@@ -119,7 +119,7 @@ charts:
         format: percent
 
   sign_rate_kpi:
-    label: Sign Rate
+    label: Sign Rate, All Recipients
     query: kpis
     type: kpi
     value: sign_rate
@@ -192,7 +192,7 @@ charts:
           format: percent
           align: right
         sign_rate:
-          label: Sign Rate
+          label: Sign Rate, All Recipients
           format: percent
           align: right
         avg_hours_to_sign:

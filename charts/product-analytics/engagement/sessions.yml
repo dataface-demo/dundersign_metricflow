@@ -26,41 +26,49 @@ queries:
       ORDER BY 1
   kpis:
     sql: |
+      WITH session_averages AS (
+        SELECT
+          ROUND(AGG(avg_session_minutes), 1) AS avg_session_minutes,
+          ROUND(AGG(avg_pages_per_session), 1) AS avg_pages_per_session
+        FROM main.sessions
+        WHERE
+          {{ filter_date_range('started_at', date_range) }}
+      )
       SELECT
-        AGG(total_sessions) AS total_sessions,
-        AGG(avg_daily_active_users) AS avg_daily_active_users,
-        AGG(avg_session_minutes_metric) AS avg_session_minutes,
-        AGG(avg_pages_per_session) AS avg_pages_per_session
+        AGG(session_count) AS total_sessions,
+        ROUND(AGG(avg_daily_active_users)) AS avg_daily_active_users,
+        (
+          SELECT
+            avg_session_minutes
+          FROM session_averages
+        ) AS avg_session_minutes,
+        (
+          SELECT
+            avg_pages_per_session
+          FROM session_averages
+        ) AS avg_pages_per_session
       FROM main_serving.daily_metrics
       WHERE
         {{ filter_date_range('date', date_range) }}
 
   activity_heatmap:
     sql: |
-      WITH bounds AS (
-        SELECT
-          AGG(last_date) AS max_date
-        FROM main_serving.daily_metrics
-      )
+      WITH bounds AS (SELECT MAX(date) AS max_date FROM main_serving.daily_metrics)
       SELECT
-        DATE_TRUNC('WEEK', date) AS week_start,
-        ISODOW(date) || ' ' || LEFT(DAYNAME(date), 3) AS weekday,
+        date_trunc('week', date) AS week_start,
+        isodow(date) || ' ' || left(dayname(date), 3) AS weekday,
         CAST(SUM(sessions) AS DOUBLE) AS session_count
       FROM main_serving.daily_metrics, bounds
-      WHERE
-        date > bounds.max_date - INTERVAL '16' WEEK AND {{ filter_date_range('date', date_range) }}
-      GROUP BY
-        1,
-        2
-      ORDER BY
-        1,
-        2
+      WHERE date > bounds.max_date - INTERVAL 16 WEEK
+        AND {{ filter_date_range('date', date_range) }}
+      GROUP BY 1, 2
+      ORDER BY 1, 2
 
   active_users_monthly:
     sql: |
       SELECT
         DATE_TRUNC('MONTH', date) AS month,
-        AGG(avg_daily_active_users) AS avg_active_users
+        ROUND(AGG(avg_daily_active_users)) AS avg_active_users
       FROM main_serving.daily_metrics
       WHERE
         {{ filter_date_range('date', date_range) }}
@@ -72,11 +80,11 @@ queries:
   session_minutes_monthly:
     sql: |
       SELECT
-        DATE_TRUNC('MONTH', date) AS month,
-        AGG(avg_session_minutes_metric) AS avg_session_minutes
-      FROM main_serving.daily_metrics
+        DATE_TRUNC('MONTH', started_at) AS month,
+        ROUND(AGG(avg_session_minutes), 1) AS avg_session_minutes
+      FROM main.sessions
       WHERE
-        {{ filter_date_range('date', date_range) }}
+        {{ filter_date_range('started_at', date_range) }}
       GROUP BY
         1
       ORDER BY
@@ -100,8 +108,8 @@ queries:
       SELECT
         country,
         AGG(session_count) AS sessions,
-        AGG(avg_duration_minutes) AS avg_duration_minutes,
-        AGG(avg_pages_viewed) AS avg_pages_viewed
+        AGG(avg_session_minutes) AS avg_duration_minutes,
+        AGG(avg_pages_per_session) AS avg_pages_viewed
       FROM main.sessions
       WHERE
         {{ filter_date_range('started_at', date_range) }} AND {{ filter('device_type', device_type) }} AND {{ filter('country', country) }}
@@ -154,7 +162,7 @@ charts:
     y_label: Weekday
 
   active_users_area:
-    title: Active Users by Month
+    title: Average Daily Active Users by Month
     subtitle: Full data window, month by month
     query: active_users_monthly
     type: area
@@ -220,9 +228,9 @@ rows:
       strong, stable base today, even as session length and
       pages-per-session have stayed roughly flat across that same
       stretch, so customers aren't using the product more per visit,
-      there are just a lot more of them visiting. The opening point on
-      the session-length line is an outlier because that month is only a
-      part-month stub, not a meaningful data point.
+      there are just a lot more of them visiting. The session-length
+      line averages individual sessions, so busy days contribute their
+      full share.
   - width: "55%"
     rows: [active_users_area]
 

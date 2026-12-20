@@ -9,12 +9,12 @@ queries:
   kpis:
     sql: |
       SELECT
-        AGG(new_users_metric) AS new_users,
-        AGG(paid_signups) AS paid_signups,
-        AGG(junk_signups_metric) AS junk_signups,
-        AGG(legit_signups) AS legit_signups,
-        AGG(paid_rate) AS paid_rate,
-        AGG(junk_rate) AS junk_rate
+        AGG(signup_count) AS new_users,
+        AGG(paid_channel_signup_count) AS paid_signups,
+        AGG(junk_signup_count) AS junk_signups,
+        AGG(genuine_signup_count) AS legit_signups,
+        AGG(paid_channel_signup_share) AS paid_rate,
+        AGG(junk_signup_share) AS junk_rate
       FROM main_serving.daily_metrics
       WHERE
         date >= (
@@ -33,7 +33,7 @@ queries:
     sql: |
       SELECT
         DATE_TRUNC('MONTH', date) AS month,
-        AGG(new_users_metric) AS new_users
+        AGG(signup_count) AS new_users
       FROM main_serving.daily_metrics
       WHERE
         date >= (
@@ -57,9 +57,9 @@ queries:
       WITH monthly AS (
         SELECT
           DATE_TRUNC('MONTH', date) AS month,
-          AGG(new_users_metric) AS new_users,
-          AGG(paid_signups) AS paid_signups,
-          AGG(junk_signups_metric) AS junk_signups
+          AGG(signup_count) AS new_users,
+          AGG(paid_channel_signup_count) AS paid_signups,
+          AGG(junk_signup_count) AS junk_signups
         FROM main_serving.daily_metrics
         WHERE
           date >= (
@@ -78,13 +78,13 @@ queries:
       )
       SELECT
         month,
-        'Paid Rate' AS metric,
+        'Paid-Channel Share' AS metric,
         CAST(paid_signups AS DOUBLE) / NULLIF(new_users, 0) AS rate
       FROM monthly
       UNION ALL
       SELECT
         month,
-        'Junk Rate' AS metric,
+        'Junk Share' AS metric,
         CAST(junk_signups AS DOUBLE) / NULLIF(new_users, 0) AS rate
       FROM monthly
       ORDER BY
@@ -96,7 +96,7 @@ queries:
       SELECT
         signup_source,
         CASE WHEN is_junk THEN 'Junk' ELSE 'Legit' END AS quality,
-        AGG(signups) AS signups
+        AGG(user_count) AS signups
       FROM main.users
       GROUP BY
         1,
@@ -109,11 +109,11 @@ queries:
     sql: |
       SELECT
         DATE_TRUNC('MONTH', date) AS month,
-        AGG(new_users_metric) AS new_users,
-        AGG(paid_signups) AS paid_signups,
-        AGG(junk_signups_metric) AS junk_signups,
-        AGG(paid_rate) AS paid_rate,
-        AGG(junk_rate) AS junk_rate
+        AGG(signup_count) AS new_users,
+        AGG(paid_channel_signup_count) AS paid_signups,
+        AGG(junk_signup_count) AS junk_signups,
+        AGG(paid_channel_signup_share) AS paid_rate,
+        AGG(junk_signup_share) AS junk_rate
       FROM main_serving.daily_metrics
       WHERE
         date >= (
@@ -139,7 +139,7 @@ charts:
     type: kpi
     value: new_users
   k_paid_signups:
-    label: Paid Signups
+    label: Paid-Channel Signups
     query: kpis
     type: kpi
     value: paid_signups
@@ -154,7 +154,7 @@ charts:
     type: kpi
     value: legit_signups
   k_paid_rate:
-    label: Paid Rate
+    label: Paid-Channel Share
     query: kpis
     type: kpi
     value: paid_rate
@@ -162,7 +162,7 @@ charts:
       value:
         format: percent_whole
   k_junk_rate:
-    label: Junk Rate
+    label: Junk Share
     query: kpis
     type: kpi
     value: junk_rate
@@ -178,7 +178,7 @@ charts:
     y: new_users
 
   rate_lines:
-    title: "Signup Quality: Paid vs Junk Rate by Month"
+    title: "Signup Mix: Paid-Channel vs Junk Share by Month"
     query: rate_trend
     type: line
     x: month
@@ -209,17 +209,17 @@ charts:
           label: New Users
           align: right
         paid_signups:
-          label: Paid
+          label: Paid Channel
           align: right
         junk_signups:
           label: Junk
           align: right
         paid_rate:
-          label: Paid Rate
+          label: Paid-Channel Share
           format: percent_whole
           align: right
         junk_rate:
-          label: Junk Rate
+          label: Junk Share
           format: percent_whole
           align: right
 
@@ -240,7 +240,7 @@ rows:
     text: >
       New-user acquisition ran on four channels: paid, organic, referral, and marketing, but only
       the paid channel carries any junk-signup risk. Organic, referral, and marketing registrations
-      are all legitimate, while paid signups run close to an even split between legitimate and junk
+      are all legitimate, while a little over half of paid signups are junk
       (see the channel breakdown alongside). The monthly paid-signup rate swings widely across the
       period, peaking in fall 2025 and dropping to its lowest points in 2026; the junk rate moves in
       the same direction, suggesting junk volume rides along with paid-channel demand rather than a

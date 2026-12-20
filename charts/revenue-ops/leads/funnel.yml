@@ -34,7 +34,7 @@ queries:
            FROM main.leads) AS lead_conversion_rate,
         (SELECT COUNT(*) FROM main.opportunities) AS opportunities_created,
         (SELECT ROUND(1.0 * COUNT(*) FILTER (WHERE is_won) / NULLIF(COUNT(*), 0), 4)
-           FROM main.opportunities) AS win_rate
+           FROM main.opportunities) AS won_share
 
   funnel_by_source:
     # Grouped into channel families rather than the eight raw sources. Stacked
@@ -123,7 +123,7 @@ queries:
       ), opps AS (
         SELECT
           lead_source,
-          AGG(total_cnt) AS opp_count
+          AGG(opportunity_count) AS opp_count
         FROM main.opportunities
         WHERE
           {{ filter_date_range('created_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
@@ -143,7 +143,7 @@ queries:
     sql: |
       SELECT
         lead_source,
-        AGG(win_rate) AS win_rate
+        ROUND(AGG(won_opportunity_share), 4) AS won_share
       FROM main.opportunities
       WHERE
         {{ filter_date_range('close_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
@@ -179,8 +179,8 @@ queries:
       ), opps AS (
         SELECT
           lead_source,
-          AGG(total_cnt) AS opp_count,
-          AGG(won_cnt) AS won_count
+          AGG(opportunity_count) AS opp_count,
+          AGG(won_opportunity_count) AS won_count
         FROM main.opportunities
         WHERE
           {{ filter_date_range('created_at', date_range) }} AND {{ filter('lead_source', lead_source) }}
@@ -193,7 +193,7 @@ queries:
         o.opp_count,
         o.won_count,
         ROUND(1.0 * o.opp_count / NULLIF(l.lead_count, 0), 4) AS opp_rate,
-        ROUND(1.0 * o.won_count / NULLIF(o.opp_count, 0), 4) AS win_rate
+        ROUND(1.0 * o.won_count / NULLIF(o.opp_count, 0), 4) AS won_share
       FROM leads AS l
       LEFT JOIN opps AS o
         USING (lead_source)
@@ -229,10 +229,10 @@ charts:
         format: integer
 
   win_rate_kpi:
-    label: Opportunity Win Rate
+    label: Won Share of Opportunities
     query: kpis
     type: kpi
-    value: win_rate
+    value: won_share
     style:
       value:
         format: percent
@@ -284,7 +284,7 @@ charts:
       drop-off from lead to opportunity to closed-won.
 
   opp_rate_by_source_bar:
-    title: Lead → Opportunity Rate by Source
+    title: Opportunities per Lead, by Source Label
     query: opp_rate_by_source
     type: bar
     x: lead_source
@@ -298,13 +298,13 @@ charts:
           format: percent
 
   win_rate_by_source_bar:
-    title: Win Rate by Source
+    title: Won Share by Source
     query: win_rate_by_source
     type: bar
     x: lead_source
-    y: win_rate
+    y: won_share
     sort:
-      by: win_rate
+      by: won_share
       order: desc
     style:
       axis_y:
@@ -336,11 +336,11 @@ charts:
           label: Won
           align: right
         opp_rate:
-          label: Lead → Opp Rate
+          label: Opps per Lead
           format: percent
           align: right
-        win_rate:
-          label: Win Rate
+        won_share:
+          label: Won Share
           format: percent
           align: right
 

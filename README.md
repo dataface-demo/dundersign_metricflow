@@ -39,7 +39,7 @@ DO_NOT_TRACK=1 uv run --no-project dct serve
 ```
 
 Open the local URL printed by `dct serve`. Start at `welcome`, browse the team folders,
-or open `sales` and `billing` to see relationship paths and a cross-dataset metric set.
+or open `sales` and `billing` to see relationships and a cross-table metric set.
 The committed warehouse is ready to query; a `dbt build` is not a prerequisite.
 
 Render one board as a standalone HTML file:
@@ -76,41 +76,127 @@ sources:
 Every query on this source passes through MetricFlow. A query naming a warehouse table
 outside the bundle is rejected with `ERR-METRICFLOW-OUTSIDE-BUNDLE`.
 
-The bundle has two fragments:
+The bundle is one model in two files. Both describe the same datasets, named for the
+warehouse tables they read (`main.invoices`, `main.opportunities`):
 
-- `semantics/business.yaml` declares the original boards' 29 datasets, their columns
-  and verified keys, and 103 shared calculations extracted from the boards.
-- `semantics/fragment.yaml` adds relationship paths, entity attributes, and the
-  `billing` constellation used by the two focused examples.
+- `semantics/business.yaml` declares the 29 tables the original boards read: what one
+  row is, the columns, the key, and 73 metrics extracted from those boards.
+- `semantics/fragment.yaml` adds what no single board spells out: 43 relationships
+  between the tables, the Stripe charge, refund, and signature tables with their
+  metrics, and the `billing` constellation.
 
-For example, the billing board queries a governed calculation and follows a customer
-relationship without spelling out a join:
+Each metric is defined once, with a name and a description that states what it counts,
+its unit, and any filter it does or does not apply. For example, `win_rate` is won
+opportunities over closed ones, while `won_opportunity_share` keeps open opportunities
+in the denominator. The original boards labeled both "win rate"; the copies here that
+measure the share are relabeled "won share". Rounding and number formats stay in the query
+(`ROUND(AGG(win_rate), 4)`), so boards that present a metric differently still share
+its definition.
+
+The billing board asks for governed metrics and follows a customer relationship
+without spelling out a join:
 
 ```sql
-SELECT account.industry AS industry,
-       AGG(invoiced_total) AS invoiced,
-       AGG(paid_total) AS paid,
-       AGG(collection_rate) AS collection_rate
-FROM invoices
+SELECT COALESCE(account.industry, 'No matched account') AS industry,
+       AGG(invoiced_amount) AS invoiced,
+       AGG(collected_amount) AS collected,
+       AGG(failed_charge_amount) AS failed_attempts
+FROM billing
 GROUP BY 1
 ORDER BY 2 DESC
 ```
 
-The original team boards keep their `main` and `main_serving` namespaces. Those names
-now resolve to semantic datasets in the bundle, whose physical sources are fully
-qualified DuckDB tables. Repeated single-dataset aggregates and rates are named
-calculations consumed with `AGG()`. Row-level detail, joins, window functions,
-rankings, and presentation math remain SQL and also compile through MetricFlow.
-This is a governed SQL project, not a claim that every analytical expression is a
-reusable metric.
+`billing` is a constellation. An invoice can take a second charge attempt, so joining
+the two tables row to row would count an invoice once per attempt. The constellation
+aggregates each side on its own and lines them up by account and month.
+
+Relationships chain, and a key need not be an ID column. A recipient reaches the plan
+of the user who owns its document in two steps, and an opportunity reaches its sales
+rep through the rep's Salesforce user ID:
+
+```sql
+SELECT document.owner.plan AS owner_plan,
+       AGG(signer_sign_rate) AS signer_sign_rate
+FROM main.document_recipients
+GROUP BY 1
+
+SELECT owner.business_title AS rep_title,
+       AGG(won_amount) AS won,
+       AGG(win_rate) AS win_rate
+FROM main.opportunities
+GROUP BY 1
+```
+
+A path keeps rows whose key is empty in an empty group instead of dropping them. More
+than half of the failed charge attempts have no account, so the billing board shows
+them as `No matched account` and does not filter them away.
+
+### What the semantic layer governs here, and what it does not
+
+The 49 original boards are copied from the plain-SQL Dundersign example. Their
+aggregates over a single table became named metrics: 112 of the project's 272 queries
+use `AGG()`. The rest remain authored SQL that MetricFlow compiles and checks against
+the bundle's tables and columns: row-level detail, window functions, rankings, date
+boundaries, and queries that join tables by hand. Those joins were kept as written so
+every result can be compared with the original board. Most could be rewritten onto
+the relationships above. Two are left undeclared on purpose. A ticket's assigned agent has no employee record
+for three in ten tickets. A ticket reaches the user who raised it only by adding a
+prefix to the Zendesk ID, and MetricFlow cannot check a hand-written join against a
+relationship keyed on an expression, so declaring it would put a warning on the board
+that writes that join.
+
+Three rules decide what becomes a metric when a board is copied:
+
+- The metric is the plain aggregate. Rounding, casts, and sign stay in the query.
+- A figure for one chart stays authored SQL: an extreme such as the slowest deal, a
+  range, a count of categories, a date boundary.
+- When the query's filter matches a metric that already carries it, the copy reads
+  that metric. An opportunity sum under `WHERE NOT is_closed` reads
+  `open_pipeline_amount`, and a won share under `WHERE is_closed` reads `win_rate`.
+
+Where an original board's wording disagreed with the metric it reads, the copy is
+relabeled: "win rate" over every opportunity is "won share", a sum of daily active
+users is "active user-days", and won amounts dated by opportunity creation say so.
+
+Four things to know before trusting a number:
+
+- A metric applies to the rows the query selects. `subscription_count` counts canceled
+  subscriptions too unless the query filters `status = 'active'`; each description
+  says so.
+- Aggregate a related table's amounts with `AGG()`, not a raw `SUM`. From charges,
+  `AGG(invoice.invoiced_amount)` counts each invoice once; `SUM(invoice.total)` counts
+  it once per charge attempt.
+- `main_serving.daily_metrics` is a daily rollup the original boards read for speed, so
+  several of its metrics repeat a base table's (`session_count`, `created_document_count`).
+  It dates everything by creation. `won_amount_by_created_date`
+  is not bookings by close date, and `canceled_subscriptions_by_start_date` is not
+  cancellations in the period. Recent creation months also read low until their
+  opportunities close; the boards built on them say so. `active_user_days` adds daily
+  counts, so it is not distinct users.
+- Monthly recurring revenue has one governed form, `list_price_mrr`, a price-book
+  estimate. The MRR movement board's new, churned, and running totals are authored SQL
+  built on the same prices, and the subscriptions watch board reads billed amounts
+  from invoice lines instead.
+
+`scripts/verify.py`, in the dbt Charts repository, checks the model against the
+warehouse: every key is unique, every relationship's keys find their rows, the billing
+constellation's totals equal the tables' own, and all 266 original queries return the
+same rows through the semantic layer.
 
 `schema_version: v1` in the fragments is the bundle serialization format; it does
 not mean the example uses the original MetricFlow engine.
 
+Existing dbt `semantic_models:` and `metrics:` require conversion to MetricFlow 2
+fragments before dbt Charts can read them. Upstream `metricflow-sql` 0.7.0 includes
+converters; see the [migration instructions](https://docs.dbtcharts.com/sources/#existing-dbt-semantic-models-and-metrics).
+dbt Charts does not automatically read legacy definitions unchanged.
+
 ## Explore and change it
 
-- Change a calculation's `expr` in `semantics/business.yaml` or
+- Change a metric's `expr` in `semantics/business.yaml` or
   `semantics/fragment.yaml`, then reload a board that uses it.
+- Run `dct semantics db main.opportunities` to list a dataset's metrics and
+  relationships. Their descriptions are in the two `semantics/` files.
 - Add a board under `charts/`, naming the datasets and calculations in `semantics/`.
 - Inspect `models/` to see the dbt transformations behind the synthetic warehouse.
   `dbt_project.yml`, `profiles.yml`, and `packages.yml` are included as source

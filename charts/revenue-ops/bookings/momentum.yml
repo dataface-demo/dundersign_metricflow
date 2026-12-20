@@ -1,9 +1,9 @@
-title: Bookings Momentum
+title: Bookings Momentum by Opportunity Created Date
 notes: >
   Booking trajectory, not just totals: a running cumulative curve paired with
   the month-over-month swings that built it. The final month is a partial
-  period and the first two are an unstable ramp-up base, so all three are
-  excluded from the trend below.
+  period and the first two are an unstable ramp-up base, so all three are excluded from the trend below. Months
+  are opportunity creation months: June and July still have open opportunities, so their totals are provisional.
 
 queries:
   monthly_bookings:
@@ -11,7 +11,7 @@ queries:
       WITH monthly AS (
         SELECT
           DATE_TRUNC('MONTH', date) AS month,
-          AGG(won) AS bookings
+          AGG(won_amount_by_created_date) AS bookings
         FROM main_serving.daily_metrics
         WHERE
           date >= (
@@ -51,7 +51,7 @@ queries:
       WITH monthly AS (
         SELECT
           DATE_TRUNC('MONTH', date) AS month,
-          AGG(won) AS bookings
+          AGG(won_amount_by_created_date) AS bookings
         FROM main_serving.daily_metrics
         WHERE
           date >= (
@@ -125,7 +125,7 @@ charts:
   latest_bookings_kpi:
     type: kpi
     query: momentum_kpis
-    label: Latest Complete Month
+    label: Latest Full Creation Month (Deals Still Open)
     value: latest_bookings
     style:
       value:
@@ -139,7 +139,7 @@ charts:
   latest_growth_kpi:
     type: kpi
     query: momentum_kpis
-    label: Latest MoM Growth
+    label: Latest MoM Change (Provisional)
     value: latest_mom_growth_pct
     style:
       value:
@@ -155,7 +155,7 @@ charts:
         format: percent
 
   cumulative_bookings_area:
-    title: Cumulative Bookings
+    title: Cumulative Bookings, by Opportunity Created Date
     notes: "Running total of won business: the trajectory, not the noise."
     query: monthly_bookings
     type: area
@@ -187,15 +187,16 @@ charts:
     title: A choppy plateau, not a growth story
     message: >
       Five of the eight month-over-month comparisons were negative, the
-      average swing sits slightly below zero, at about -2%, and bookings end the
-      window below where they started. The biggest moves are a sharp jump
-      in December followed by steep falls in January and July, and the
+      average swing sits slightly below zero, at about -2%, and bookings end the window below where they started,
+      though the latest two creation months still have 19 and 35 open opportunities and can still rise. The biggest
+      moves are a sharp jump
+      in December followed by steep falls in January and, provisionally, July, and the
       line gives each gain back rather than building on it. Cumulative bookings
       over the period were built on comparable-sized ups and downs rather than
       a steady ramp.
 
   monthly_detail_table:
-    title: Monthly Bookings Detail
+    title: Monthly Bookings Detail, by Opportunity Created Date
     query: monthly_bookings
     type: table
     style:

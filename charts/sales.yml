@@ -1,41 +1,70 @@
-title: Sales and documents
+title: Sales and signing
+notes: |
+  Every query here reads the MetricFlow bundle in `semantics/` and none writes a join.
+  `account.industry` and `owner.business_title` follow relationships from an
+  opportunity, and `document.owner.plan` follows two: from a recipient to its document,
+  then to the user who owns it. `AGG()` asks for a governed metric, so `win_rate` is
+  won over closed opportunities on every chart.
 queries:
-  pipeline:
+  by_industry:
     type: sql
     source: db
     sql: |
       SELECT account.industry AS industry,
-             AGG(pipeline_amount) AS pipeline,
+             AGG(open_pipeline_amount) AS open_pipeline,
              AGG(won_amount) AS won,
              AGG(win_rate) AS win_rate
-      FROM opportunities
+      FROM main.opportunities
       GROUP BY 1
-      ORDER BY 2 DESC
-  documents:
+      ORDER BY 3 DESC
+  by_rep_title:
     type: sql
     source: db
     sql: |
-      SELECT owner.plan AS plan,
-             DATE_TRUNC('month', created_at) AS month,
-             AGG(documents_created) AS created,
-             AGG(completion_rate) AS completion_rate
-      FROM documents
-      GROUP BY 1, 2
-      ORDER BY 2, 1
+      SELECT owner.business_title AS rep_title,
+             AGG(closed_opportunity_count) AS closed,
+             AGG(won_amount) AS won,
+             AGG(win_rate) AS win_rate,
+             AGG(open_pipeline_amount) AS open_pipeline
+      FROM main.opportunities
+      GROUP BY 1
+      ORDER BY 3 DESC
+  signing_by_plan:
+    type: sql
+    source: db
+    sql: |
+      SELECT document.owner.plan AS owner_plan,
+             AGG(recipient_count) AS recipients,
+             AGG(signer_sign_rate) AS signer_sign_rate
+      FROM main.document_recipients
+      GROUP BY 1
+      ORDER BY 3 DESC
 charts:
   pipeline:
-    title: Pipeline and won by industry
-    query: pipeline
+    title: Won and open pipeline by customer industry
+    query: by_industry
     type: bar
     x: industry
-    y: [pipeline, won]
-  completion:
-    title: Document completion rate by owner plan
-    query: documents
-    type: line
-    x: month
-    y: completion_rate
-    color: plan
+    y: [won, open_pipeline]
+  win_rate:
+    title: Win rate by customer industry
+    subtitle: Won opportunities over closed ones
+    query: by_industry
+    type: bar
+    x: industry
+    y: win_rate
+  reps:
+    title: Sales results by rep title
+    query: by_rep_title
+    type: table
+  signing:
+    title: Share of signers who have signed, by document owner's plan
+    query: signing_by_plan
+    type: bar
+    x: owner_plan
+    y: signer_sign_rate
 rows:
 - pipeline
-- completion
+- win_rate
+- reps
+- signing

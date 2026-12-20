@@ -32,7 +32,7 @@ queries:
             MAX(m)
           FROM (
             SELECT
-              AGG(m) AS m
+              AGG(application_count) AS m
             FROM main.applications
             GROUP BY
               DATE_TRUNC('MONTH', applied_at)
@@ -56,7 +56,7 @@ queries:
       SELECT
         'Q' || CAST(EXTRACT(QUARTER FROM applied_at) AS INT) || '-' || CAST(EXTRACT(YEAR FROM applied_at) AS INT) AS quarter,
         DATE_TRUNC('QUARTER', applied_at) AS quarter_start,
-        AGG(m) AS applications
+        AGG(application_count) AS applications
       FROM main.applications
       WHERE
         {{ filter_date_range('applied_at', date_range) }}
@@ -178,18 +178,13 @@ rows:
   - width: "45%"
     text: >
       Volume swings hard across the months of data here rather than holding
-      steady: an opening month jumps to a peak in October, drops back by more
-      than half in November, and builds back through the winter to March. From
-      there it falls away to a steep April trough, level with November as the
-      thinnest full month in the set, then climbs through the spring and early
-      summer to match October's high in July. The most recent month
-      is only partially in the dataset, so its bar is not comparable to the
-      full months around it in either direction. No
-      single channel owns the swings; Recruiter Outreach leads most often, with
-      Employee Referral, Company Website, LinkedIn and Indeed each taking the
-      top slot in some months, which is why the stacked bands below shuffle rank
-      rather than holding a fixed order. Even Recruiter Outreach tops only four
-      of the twelve months.
+      steady: it jumps in October, drops by more than half in November, and climbs to a January peak before falling
+      back by more than half in February and March. April rebounds, June is the thinnest full month, and July recovers
+      to near October's level. The first and the most recent month are only partially in the dataset, so their bars
+      are not comparable to the full months between them. No single channel owns the swings; the top slot rotates
+      among Employee Referral, Company Website, LinkedIn, Indeed and Recruiter Outreach from month to month, which
+      is why the stacked bands below shuffle rank
+      rather than holding a fixed order.
   - rows: [data_note]
 
   # Prose lede (above) already frames the story; the monthly stacked-area

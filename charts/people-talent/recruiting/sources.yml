@@ -177,9 +177,7 @@ rows:
       One more cut worth watching: once a candidate reaches the offer stage, how
       often does that offer actually turn into a hire?
 
-      Most sources cluster around a coin flip at this stage (a candidate who
-      reaches an offer is roughly as likely to be hired as not); only Company
-      Website pulls clearly ahead, closing about seven in ten of its offers.
+      Sources spread widely at this stage: LinkedIn closes about two in three of its offers, Company Website and Recruiter Outreach about half, Employee Referral a third, and Indeed a quarter.
       The bar alongside shows the order.
   - width: "52%"
     rows: [offer_to_hire_chart]
@@ -199,8 +197,7 @@ rows:
       These rates sit on small denominators: the number of offers per source
       varies widely, so a swing of one or two accepted offers moves the smaller
       sources' rates by several percentage points. Read the offer counts in the
-      table before trusting any rate: the channel with the most offers has the
-      steadiest footing, and the one with the fewest deserves the most
+      table before trusting any rate: the channels with the most offers have the steadiest footing, and the one with the fewest deserves the most
       skepticism until more requisitions run through the funnel. Before
       shifting recruiting spend toward any channel, the next step is watching
       whether these patterns hold.

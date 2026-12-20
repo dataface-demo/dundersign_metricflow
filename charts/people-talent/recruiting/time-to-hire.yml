@@ -104,7 +104,7 @@ charts:
         format: integer
 
   hires_kpi:
-    label: Hires (Trailing)
+    label: Hires
     query: kpis
     type: kpi
     value: hires
@@ -148,14 +148,12 @@ rows:
   - width: "45%"
     text: >
       Across all hires, the median time from application to offer is short,
-      landing in a tight single-digit-day range with a modest tail out to
-      about a week and a half; see the KPI tiles for the exact spread. Roughly
-      four in five hires close within a week, with a longer tail for the rest.
+      with most hires landing in single digits and a tail out to about two and a half weeks; see the KPI tiles for
+      the exact spread. Roughly two in three hires close within a week, and all but two within ten days.
       The three higher-volume departments (**Engineering**, **Marketing** and
       **Sales**) land within a day of each other, so volume buys no speed
-      here. **Engineering** and **Marketing** post the fastest median and
-      **Finance** the slowest, but Finance rests on a single hire and should
-      not be read as a department pattern. By quarter,
+      here. **Finance** posts the fastest median and **Support** the slowest, but each rests on a single hire and
+      should not be read as a department pattern. By quarter,
       time-to-hire has held steady with no sustained direction.
   - cols: [median_kpi, fastest_kpi, slowest_kpi, hires_kpi]
 

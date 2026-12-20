@@ -1,4 +1,4 @@
-title: Revenue Calendar
+title: Won Revenue Calendar by Opportunity Created Date
 notes: >
   Daily won revenue laid out as a calendar: day-of-week rows against
   month columns, to surface weekday rhythm and seasonal bands the monthly
@@ -14,7 +14,7 @@ queries:
       SELECT
         DATE_TRUNC('MONTH', date) AS month,
         ISODOW(date) || ' ' || LEFT(DAYNAME(date), 3) AS weekday,
-        AGG(avg_won) AS avg_won
+        CAST(AGG(avg_daily_won_amount_by_created_date) AS DOUBLE) AS avg_won
       FROM main_serving.daily_metrics
       WHERE
         {{ filter_date_range('date', date_range) }}
@@ -29,7 +29,7 @@ queries:
     sql: |
       SELECT
         DATE_TRUNC('MONTH', date) AS month,
-        AGG(total_won) AS total_won
+        CAST(AGG(won_amount_by_created_date) AS DOUBLE) AS total_won
       FROM main_serving.daily_metrics
       WHERE
         {{ filter_date_range('date', date_range) }}
@@ -42,7 +42,7 @@ queries:
     sql: |
       SELECT
         ISODOW(date) || ' ' || LEFT(DAYNAME(date), 3) AS weekday,
-        AGG(avg_won) AS avg_won
+        CAST(AGG(avg_daily_won_amount_by_created_date) AS DOUBLE) AS avg_won
       FROM main_serving.daily_metrics
       WHERE
         {{ filter_date_range('date', date_range) }}
@@ -54,10 +54,10 @@ queries:
   kpis:
     sql: |
       SELECT
-        AGG(best_day_amount) AS best_day_amount,
-        AGG(total_won) AS total_won,
-        AGG(weekday_avg) AS weekday_avg,
-        AGG(weekend_avg) AS weekend_avg
+        CAST(MAX(won_amount) AS DOUBLE) AS best_day_amount,
+        CAST(AGG(won_amount_by_created_date) AS DOUBLE) AS total_won,
+        CAST(AGG(avg_weekday_won_amount_by_created_date) AS DOUBLE) AS weekday_avg,
+        CAST(AGG(avg_weekend_won_amount_by_created_date) AS DOUBLE) AS weekend_avg
       FROM main_serving.daily_metrics
       WHERE
         {{ filter_date_range('date', date_range) }}
@@ -101,7 +101,7 @@ charts:
 
   cal_heatmap:
     title: Won Revenue Calendar
-    subtitle: Average daily won revenue by weekday (row) and month (column)
+    subtitle: Average daily won revenue by the weekday (row) and month (column) each opportunity was created
     query: calendar
     type: heatmap
     x: month
@@ -112,7 +112,7 @@ charts:
 
   monthly_bar:
     title: Monthly Won Revenue
-    subtitle: Full data window, month by month
+    subtitle: By the month each opportunity was created
     query: monthly
     type: bar
     x: month
@@ -125,7 +125,7 @@ charts:
 
   weekday_avg_bar:
     title: Weekday Effect
-    subtitle: Average won revenue per day, Monday–Sunday
+    subtitle: Average won revenue per day, by the weekday each opportunity was created
     query: weekday_avg
     type: bar
     x: weekday
@@ -139,12 +139,12 @@ charts:
 
   weekday_insight:
     type: callout
-    title: Weekends close only slightly below weekdays
+    title: Deals created on weekends win only slightly less
     message: >
-      Weekend deals close only slightly below weekdays on average, about 7%
+      Deals created on a weekend win only slightly less than weekday ones on average, about 7%
       lower, and the split is marginal rather than clean: Saturday is among the
       strongest days, while Sunday is clearly the weakest. The single
-      best day on record closed at several times the typical daily average,
+      best day on record won several times the typical daily average,
       though it was not a lone spike: the runner-up came about 5% below it.
 
 rows:
@@ -158,10 +158,10 @@ rows:
     Monthly totals ramp through the back half of 2025 to a peak in December,
     then settle onto a lower plateau before dropping in July. This
     board plots every month in the record, so the opening bar covers only part of its month and is far
-    too thin to compare against the rest. The closing bar is nearly complete,
-    and the drop ahead of it is real rather than an artifact: July earned
-    about 28% less than June, and the partial month that follows is running
-    lower still per day. The calendar below
+    too thin to compare against the rest. The closing bar covers most of its month, though most of its opportunities
+    are still open,
+    and the drop ahead of it is provisional: opportunities created in July have won about 28% less so far than June's,
+    but 35 of July's 56 are still open, so recent months keep filling in. The calendar below
     makes both rhythms visible at once: read down a column for a month's
     weekday shape, across a row for a weekday's seasonal arc.
 

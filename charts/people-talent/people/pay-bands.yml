@@ -22,10 +22,10 @@ queries:
   kpis:
     sql: |
       SELECT
-        AGG(headcount) AS headcount,
-        AGG(median_pay) AS median_pay,
-        AGG(avg_pay_metric) AS avg_pay,
-        AGG(pay_spread) AS pay_spread
+        AGG(employee_count) AS headcount,
+        AGG(median_pay_rate) AS median_pay,
+        AGG(avg_pay_rate) AS avg_pay,
+        MAX(pay_rate) - MIN(pay_rate) AS pay_spread
       FROM main.employees
       WHERE
         {{ filter_date_range('hired_at', date_range) }} AND {{ filter('department', department) }}
@@ -41,7 +41,7 @@ queries:
     sql: |
       SELECT
         department,
-        AGG(avg_pay_metric) AS avg_pay
+        AGG(avg_pay_rate) AS avg_pay
       FROM main.employees
       WHERE
         {{ filter_date_range('hired_at', date_range) }} AND {{ filter('department', department) }}

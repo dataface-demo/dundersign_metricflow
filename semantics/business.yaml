@@ -3,7 +3,7 @@ bundle: dundersign
 dialect: duckdb
 datasets:
 - name: main.accounts
-  description: Dundersign accounts from the dbt canonical layer.
+  description: 'One row per customer company (Salesforce account).'
   source:
     location: dundersign.main.accounts
     columns:
@@ -31,10 +31,11 @@ datasets:
       datatype: VARCHAR
     - name: employee_id
       datatype: VARCHAR
-  key:
+  primary_key:
   - id
 - name: main.application_stages
-  description: Dundersign application stages from the dbt canonical layer.
+  description: 'One row per stage change on a job application. An application that returns to a stage has a row
+    for each time it entered.'
   source:
     location: dundersign.main.application_stages
     columns:
@@ -48,10 +49,10 @@ datasets:
       datatype: VARCHAR
     - name: updated_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
 - name: main.applications
-  description: Dundersign applications from the dbt canonical layer.
+  description: 'One row per job application: one candidate applying to one requisition.'
   source:
     location: dundersign.main.applications
     columns:
@@ -79,14 +80,15 @@ datasets:
       datatype: TIMESTAMP
     - name: rejected_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
-  - name: m
-    description: M.
+  - name: application_count
+    description: 'Applications in the rows the query selects. No status filter is built in: filter `status` to count
+      hired, rejected, or active applications.'
     expr: COUNT(*)
 - name: main.candidates
-  description: Dundersign candidates from the dbt canonical layer.
+  description: 'One row per recruiting candidate.'
   source:
     location: dundersign.main.candidates
     columns:
@@ -108,10 +110,10 @@ datasets:
       datatype: TIMESTAMP
     - name: updated_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
 - name: main.departments
-  description: Dundersign departments from the dbt canonical layer.
+  description: 'One row per recruiting department.'
   source:
     location: dundersign.main.departments
     columns:
@@ -123,10 +125,11 @@ datasets:
       datatype: VARCHAR
     - name: parent_id
       datatype: VARCHAR
-  key:
+  primary_key:
   - id
 - name: main.document_recipients
-  description: Dundersign document recipients from the dbt canonical layer.
+  description: 'One row per recipient of a document: a person asked to view or sign it. A document has one or more
+    recipients.'
   source:
     location: dundersign.main.document_recipients
     columns:
@@ -158,36 +161,31 @@ datasets:
       datatype: VARCHAR
     - name: _fivetran_synced
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
-  - name: recipient_count
-    description: Recipient count.
+  - name: sent_recipient_count
+    description: 'Recipients whose signing request has been sent (`sent_at` is set).'
     expr: COUNT(*) FILTER(WHERE NOT sent_at IS NULL)
-  - name: total_recipients
-    description: Total recipients.
+  - name: recipient_count
+    description: 'Recipients in the rows the query selects, including the few whose request has not been sent yet.'
     expr: COUNT(*)
-  - name: sign_rate
-    description: Sign rate.
-    expr: ROUND(1.0 * COUNT(*) FILTER(WHERE status = 'signed') / NULLIF(COUNT(*), 0), 4)
-  - name: view_rate
-    description: View rate.
-    expr: ROUND(1.0 * COUNT(*) FILTER(WHERE NOT viewed_at IS NULL) / COUNT(*), 4)
-  - name: sign_rate_metric
-    description: Sign rate metric.
-    expr: ROUND(1.0 * COUNT(*) FILTER(WHERE NOT signed_at IS NULL) / COUNT(*), 4)
-  - name: avg_hours_to_sign
-    description: Avg hours to sign.
-    expr: ROUND(AVG(EXTRACT(EPOCH FROM (signed_at - viewed_at)) / 3600.0) FILTER(WHERE NOT signed_at IS NULL
-      AND NOT viewed_at IS NULL AND signed_at >= viewed_at), 1)
-  - name: view_rate_metric
-    description: View rate metric.
-    expr: 1.0 * COUNT(*) FILTER(WHERE NOT viewed_at IS NULL) / COUNT(*)
-  - name: sign_rate_metric_2
-    description: Sign rate metric 2.
-    expr: 1.0 * COUNT(*) FILTER(WHERE NOT signed_at IS NULL) / COUNT(*)
+  - name: recipient_sign_rate
+    description: Share of recipients who signed, from 0 to 1, over every recipient selected. About a fifth of
+      recipients are `cc` or `viewer` roles that are never asked to sign, so filter `recipient_role` to
+      `signer` and `approver` for the rate among people who could sign.
+    expr: 1.0 * COUNT(*) FILTER(WHERE NOT signed_at IS NULL) / NULLIF(COUNT(*), 0)
+  - name: recipient_view_rate
+    description: Share of recipients who opened the document, from 0 to 1, over every recipient selected,
+      whatever their `recipient_role`.
+    expr: 1.0 * COUNT(*) FILTER(WHERE NOT viewed_at IS NULL) / NULLIF(COUNT(*), 0)
+  - name: avg_hours_from_view_to_sign
+    description: 'Mean hours between a recipient first viewing a document and signing it, over recipients who signed
+      after viewing.'
+    expr: AVG(EXTRACT(EPOCH FROM (signed_at - viewed_at)) / 3600.0) FILTER(WHERE NOT signed_at IS NULL AND NOT
+      viewed_at IS NULL AND signed_at >= viewed_at)
 - name: main.documents
-  description: Dundersign documents from the dbt canonical layer.
+  description: 'One row per document created in the product, in any status: draft, sent for signature, or completed.'
   source:
     location: dundersign.main.documents
     columns:
@@ -225,35 +223,30 @@ datasets:
       datatype: TIMESTAMP
     - name: days_to_complete
       datatype: BIGINT
-  key:
+  primary_key:
   - id
   calculations:
-  - name: total_documents
-    description: Total documents.
+  - name: document_count
+    description: 'Documents in the rows the query selects, in any status: draft, sent, or completed.'
     expr: COUNT(*)
-  - name: pending_documents
-    description: Pending documents.
+  - name: awaiting_signature_document_count
+    description: 'Documents with status `sent`: sent out and not yet marked completed. Some already have every signature
+      and are waiting on the status change.'
     expr: COUNT(*) FILTER(WHERE status = 'sent')
-  - name: completion_rate
-    description: Completion rate.
-    expr: ROUND(1.0 * COUNT(*) FILTER(WHERE status = 'completed') / NULLIF(COUNT(*), 0), 4)
-  - name: completed
-    description: Completed.
-    expr: COUNT(*) FILTER(WHERE status = 'completed')
-  - name: template_count
-    description: Template count.
-    expr: COUNT(DISTINCT title)
-  - name: avg_pages
-    description: Avg pages.
-    expr: ROUND(AVG(page_count), 1)
-  - name: completion_rate_metric
-    description: Completion rate metric.
+  - name: document_completion_rate
+    description: 'Share of documents that are completed, from 0 to 1. The denominator is every document selected,
+      so drafts and documents still out for signature count against it.'
     expr: 1.0 * COUNT(*) FILTER(WHERE status = 'completed') / NULLIF(COUNT(*), 0)
-  - name: avg_pages_metric
-    description: Avg pages metric.
-    expr: ROUND(AVG(page_count), 2)
+  - name: completed_document_count
+    description: Documents with status `completed`. Every signer and approver has signed; `cc` and `viewer`
+      recipients do not sign.
+    expr: COUNT(*) FILTER(WHERE status = 'completed')
+  - name: avg_page_count
+    description: 'Mean number of pages per document.'
+    expr: AVG(page_count)
 - name: main.employees
-  description: Dundersign employees from the dbt canonical layer.
+  description: 'One row per Dundersign employee, with the current position and pay. Every employee in this snapshot
+    is active.'
   source:
     location: dundersign.main.employees
     columns:
@@ -319,32 +312,32 @@ datasets:
       datatype: VARCHAR
     - name: _fivetran_synced
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
+  unique_keys:
+  - - salesforce_user_id
   calculations:
-  - name: agents_on_record
-    description: Agents on record.
+  - name: support_agent_count
+    description: 'Employees who have a Zendesk agent account: distinct `zendesk_user_id` values. Distinct counts
+      do not add up across groups.'
     expr: COUNT(DISTINCT zendesk_user_id)
-  - name: headcount
-    description: Headcount.
+  - name: employee_count
+    description: 'Employees in the rows the query selects. No `is_active` filter is built in; every employee in
+      this snapshot is active.'
     expr: COUNT(*)
-  - name: avg_pay
-    description: Avg pay.
-    expr: ROUND(AVG(pay_rate))
-  - name: total_pay
-    description: Total pay.
-    expr: ROUND(SUM(pay_rate))
-  - name: median_pay
-    description: Median pay.
-    expr: MEDIAN(pay_rate)
-  - name: avg_pay_metric
-    description: Avg pay metric.
+  - name: avg_pay_rate
+    description: 'Mean `pay_rate` in US dollars. Every employee in this snapshot is paid an annual salary, so this
+      is mean annual salary.'
     expr: AVG(pay_rate)
-  - name: pay_spread
-    description: Pay spread.
-    expr: MAX(pay_rate) - MIN(pay_rate)
+  - name: total_pay_rate
+    description: 'Sum of `pay_rate` in US dollars: annual payroll, because every employee in this snapshot is paid
+      an annual salary.'
+    expr: SUM(pay_rate)
+  - name: median_pay_rate
+    description: 'Median `pay_rate` in US dollars; median annual salary in this snapshot.'
+    expr: MEDIAN(pay_rate)
 - name: main.invoice_line_items
-  description: Dundersign invoice line items from the dbt canonical layer.
+  description: 'One row per line on a Stripe invoice. Every invoice in this snapshot has exactly one line.'
   source:
     location: dundersign.main.invoice_line_items
     columns:
@@ -370,10 +363,10 @@ datasets:
       datatype: BOOLEAN
     - name: proration
       datatype: BOOLEAN
-  key:
+  primary_key:
   - id
 - name: main.invoices
-  description: Dundersign invoices from the dbt canonical layer.
+  description: 'One row per Stripe invoice. Every invoice in this snapshot is paid in full.'
   source:
     location: dundersign.main.invoices
     columns:
@@ -429,10 +422,10 @@ datasets:
       datatype: TIMESTAMP
     - name: paid_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
 - name: main.job_departments
-  description: Dundersign job departments from the dbt canonical layer.
+  description: 'One row per requisition and department pairing.'
   source:
     location: dundersign.main.job_departments
     columns:
@@ -442,10 +435,10 @@ datasets:
       datatype: VARCHAR
     - name: job_id
       datatype: VARCHAR
-  key:
+  primary_key:
   - id
 - name: main.job_profiles
-  description: Dundersign job profiles from the dbt canonical layer.
+  description: 'One row per job profile: a title and level that positions are created from.'
   source:
     location: dundersign.main.job_profiles
     columns:
@@ -475,10 +468,10 @@ datasets:
       datatype: VARCHAR
     - name: _fivetran_synced
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
 - name: main.job_stages
-  description: Dundersign job stages from the dbt canonical layer.
+  description: 'One row per hiring stage of a requisition; each requisition has its own stage rows.'
   source:
     location: dundersign.main.job_stages
     columns:
@@ -492,10 +485,10 @@ datasets:
       datatype: TIMESTAMP
     - name: updated_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
 - name: main.jobs
-  description: Dundersign jobs from the dbt canonical layer.
+  description: 'One row per job requisition, open or closed.'
   source:
     location: dundersign.main.jobs
     columns:
@@ -517,14 +510,15 @@ datasets:
       datatype: TIMESTAMP
     - name: closed_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
-  - name: reqs_opened
-    description: Reqs opened.
+  - name: requisition_count
+    description: 'Job requisitions in the rows the query selects, open or closed. Grouped by `created_at`, it is
+      requisitions opened.'
     expr: COUNT(*)
 - name: main.leads
-  description: Dundersign leads from the dbt canonical layer.
+  description: 'One row per Salesforce lead, converted or not.'
   source:
     location: dundersign.main.leads
     columns:
@@ -562,26 +556,24 @@ datasets:
       datatype: VARCHAR
     - name: created_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
   - name: lead_count
-    description: Lead count.
+    description: 'Leads in the rows the query selects, converted or not.'
     expr: COUNT(*)
-  - name: total_addressable
-    description: Total addressable.
+  - name: lead_company_annual_revenue
+    description: 'Sum of the annual revenue that leads'' companies report, in US dollars. A sizing of the market
+      leads come from, not Dundersign revenue; a company with several leads is counted once per lead.'
     expr: SUM(annual_revenue)
-  - name: avg_revenue
-    description: Avg revenue.
-    expr: ROUND(AVG(annual_revenue))
-  - name: avg_employees
-    description: Avg employees.
-    expr: ROUND(AVG(number_of_employees))
-  - name: industries
-    description: Industries.
-    expr: COUNT(DISTINCT industry)
+  - name: avg_lead_company_annual_revenue
+    description: 'Mean annual revenue of leads'' companies, in US dollars.'
+    expr: AVG(annual_revenue)
+  - name: avg_lead_company_employees
+    description: 'Mean employee count of leads'' companies.'
+    expr: AVG(number_of_employees)
 - name: main.opportunities
-  description: Dundersign opportunities from the dbt canonical layer.
+  description: 'One row per Salesforce opportunity: open, won, or lost.'
   source:
     location: dundersign.main.opportunities
     columns:
@@ -621,59 +613,52 @@ datasets:
       datatype: TIMESTAMP
     - name: close_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
-  - name: win_rate
-    description: Win rate.
-    expr: ROUND(1.0 * COUNT(*) FILTER(WHERE is_won) / NULLIF(COUNT(*), 0), 4)
-  - name: won_cnt
-    description: Won cnt.
+  - name: won_opportunity_share
+    description: 'Won opportunities divided by every opportunity selected, from 0 to 1. Open opportunities are in
+      the denominator, so this is lower than `win_rate` unless the query filters `is_closed`.'
+    expr: 1.0 * COUNT(*) FILTER(WHERE is_won) / NULLIF(COUNT(*), 0)
+  - name: won_opportunity_count
+    description: 'Opportunities that closed as won.'
     expr: COUNT(*) FILTER(WHERE is_won)
-  - name: total_cnt
-    description: Total cnt.
+  - name: opportunity_count
+    description: 'Opportunities in the rows the query selects: open, won, and lost.'
     expr: COUNT(*)
-  - name: won_revenue
-    description: Won revenue.
-    expr: ROUND(SUM(amount) FILTER(WHERE is_won), 0)
-  - name: win_rate_metric
-    description: Win rate metric.
-    expr: ROUND(1.0 * COUNT(*) FILTER(WHERE is_won) / NULLIF(COUNT(*) FILTER(WHERE is_closed), 0), 4)
-  - name: avg_deal_size
-    description: Avg deal size.
-    expr: ROUND(AVG(amount) FILTER(WHERE is_won), 0)
-  - name: won_revenue_metric
-    description: Won revenue metric.
+  - name: won_amount
+    description: 'Sum of `amount` on won opportunities, in US dollars: bookings. The query chooses the date it is
+      grouped or filtered on, `close_at` or `created_at`.'
     expr: SUM(amount) FILTER(WHERE is_won)
-  - name: avg_days
-    description: Avg days.
-    expr: ROUND(AVG(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE))), 1)
-  - name: median_days
-    description: Median days.
+  - name: win_rate
+    description: 'Won opportunities divided by closed opportunities (won plus lost), from 0 to 1. Open opportunities
+      are excluded from both sides.'
+    expr: 1.0 * COUNT(*) FILTER(WHERE is_won) / NULLIF(COUNT(*) FILTER(WHERE is_closed), 0)
+  - name: avg_won_amount
+    description: 'Mean `amount` of won opportunities, in US dollars: average deal size.'
+    expr: AVG(amount) FILTER(WHERE is_won)
+  - name: avg_days_to_close
+    description: 'Mean days from an opportunity''s creation to its `close_at` date. For open opportunities `close_at`
+      is the expected close, so filter `is_closed` to measure completed sales cycles.'
+    expr: AVG(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE)))
+  - name: median_days_to_close
+    description: 'Median days from an opportunity''s creation to its `close_at` date. Filter `is_closed` to measure
+      completed sales cycles.'
     expr: MEDIAN(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE)))
-  - name: fastest_days
-    description: Fastest days.
-    expr: MIN(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE)))
-  - name: slowest_days
-    description: Slowest days.
-    expr: MAX(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE)))
-  - name: avg_lost_amount
-    description: Avg lost amount.
-    expr: ROUND(AVG(amount) FILTER(WHERE NOT is_won), 2)
-  - name: open_pipeline
-    description: Open pipeline.
-    expr: ROUND(SUM(amount), 0)
-  - name: open_deals
-    description: Open deals.
-    expr: COUNT(*) FILTER(WHERE NOT is_closed)
-  - name: closed_deals
-    description: Closed deals.
+  - name: closed_opportunity_count
+    description: 'Opportunities that have closed, won or lost.'
     expr: COUNT(*) FILTER(WHERE is_closed)
-  - name: open_amount
-    description: Open amount.
-    expr: ROUND(SUM(amount) FILTER(WHERE NOT is_closed), 0)
+  - name: avg_lost_amount
+    description: Mean `amount` of opportunities that closed without a win, in US dollars.
+    expr: AVG(amount) FILTER(WHERE is_closed AND NOT is_won)
+  - name: open_pipeline_amount
+    description: 'Sum of `amount` on opportunities that are still open, in US dollars.'
+    expr: SUM(amount) FILTER(WHERE NOT is_closed)
+  - name: open_opportunity_count
+    description: 'Opportunities that are still open.'
+    expr: COUNT(*) FILTER(WHERE NOT is_closed)
 - name: main.persons
-  description: Dundersign persons from the dbt canonical layer.
+  description: 'One row per human, resolved by email across the product, Stripe, Salesforce, HubSpot, and Zendesk.'
   source:
     location: dundersign.main.persons
     columns:
@@ -707,10 +692,10 @@ datasets:
       datatype: TIMESTAMP
     - name: created_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
 - name: main.recruiting_sources
-  description: Dundersign recruiting sources from the dbt canonical layer.
+  description: 'One row per recruiting source, such as a job board or referral.'
   source:
     location: dundersign.main.recruiting_sources
     columns:
@@ -722,10 +707,10 @@ datasets:
       datatype: VARCHAR
     - name: source_type_name
       datatype: VARCHAR
-  key:
+  primary_key:
   - id
 - name: main.satisfaction_ratings
-  description: Dundersign satisfaction ratings from the dbt canonical layer.
+  description: 'One row per customer satisfaction survey response on a support ticket.'
   source:
     location: dundersign.main.satisfaction_ratings
     columns:
@@ -743,10 +728,10 @@ datasets:
       datatype: VARCHAR
     - name: _fivetran_synced
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
 - name: main.sessions
-  description: Dundersign sessions from the dbt canonical layer.
+  description: 'One row per product session: one continuous visit by one user.'
   source:
     location: dundersign.main.sessions
     columns:
@@ -778,26 +763,25 @@ datasets:
       datatype: VARCHAR
     - name: _fivetran_synced
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
-  - name: as_of
-    description: As of.
-    expr: MAX(started_at)
-  - name: active_users
-    description: Active users.
+  - name: active_user_count
+    description: 'Distinct users with at least one session in the rows the query selects. A user active in two groups
+      is counted in both, so groups do not add up to the total.'
     expr: COUNT(DISTINCT user_id)
-  - name: session_count
-    description: Session count.
-    expr: COUNT(*)
-  - name: avg_duration_minutes
-    description: Avg duration minutes.
+  - name: avg_session_minutes
+    description: 'Mean length of a session in minutes. Each session counts once, so a busy day weighs more than
+      a quiet one.'
     expr: AVG(duration_seconds) / 60.0
-  - name: avg_pages_viewed
-    description: Avg pages viewed.
+  - name: avg_pages_per_session
+    description: 'Mean pages viewed per session. Each session counts once.'
     expr: AVG(pages_viewed)
+  - name: session_count
+    description: 'Sessions in the rows the query selects.'
+    expr: COUNT(*)
 - name: main.subscriptions
-  description: Dundersign subscriptions from the dbt canonical layer.
+  description: 'One row per Stripe subscription, active or canceled.'
   source:
     location: dundersign.main.subscriptions
     columns:
@@ -807,6 +791,8 @@ datasets:
       datatype: VARCHAR
     - name: user_id
       datatype: VARCHAR
+      description: The Stripe customer ID without its `cus_` prefix. It is not a product user ID and does not
+        match `main.users.id`; reach users through an invoice's person.
     - name: price_id
       datatype: VARCHAR
     - name: latest_invoice_id
@@ -837,23 +823,29 @@ datasets:
       datatype: TIMESTAMP
     - name: ended_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
-  - name: as_of
-    description: As of.
-    expr: MAX(start_date_at)
-  - name: active_subs
-    description: Active subs.
+  - name: active_subscription_count
+    description: Subscriptions whose status is `active`, the current paying subscribers.
+    expr: COUNT(*) FILTER(WHERE status = 'active')
+  - name: list_price_mrr
+    description: Monthly recurring revenue at list price, in US dollars. A professional monthly subscription
+      counts $15 and a professional annual one $12 a month ($144 a year); a subscription with any other or no
+      price counts nothing, which is every canceled subscription in this snapshot. Filter `status = 'active'`
+      to be explicit about current MRR. It is a price-book estimate, not billed revenue; `main.invoices` holds
+      what was invoiced.
+    expr: SUM(CASE WHEN price_id = 'price_professional_monthly' THEN 15.0 WHEN price_id =
+      'price_professional_annual' THEN 12.0 ELSE 0 END)
+  - name: subscription_count
+    description: 'Subscriptions in the rows the query selects, active and canceled alike. Filter `status = ''active''`
+      for current subscribers.'
     expr: COUNT(*)
-  - name: plan_mrr
-    description: Plan mrr.
-    expr: SUM(CASE WHEN price_id = 'price_professional_monthly' THEN 15.0 ELSE 12.0 END)
-  - name: canceled_count
-    description: Canceled count.
+  - name: canceled_subscription_count
+    description: 'Subscriptions whose status is `canceled`.'
     expr: COUNT(*) FILTER(WHERE status = 'canceled')
 - name: main.teams
-  description: Dundersign teams from the dbt canonical layer.
+  description: 'One row per product workspace that users belong to.'
   source:
     location: dundersign.main.teams
     columns:
@@ -877,10 +869,10 @@ datasets:
       datatype: TIMESTAMP
     - name: _fivetran_synced
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
 - name: main.ticket_comments
-  description: Dundersign ticket comments from the dbt canonical layer.
+  description: 'One row per comment on a support ticket, from a customer or an agent.'
   source:
     location: dundersign.main.ticket_comments
     columns:
@@ -904,14 +896,10 @@ datasets:
       datatype: BOOLEAN
     - name: _fivetran_synced
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
-  calculations:
-  - name: replied_at
-    description: Replied at.
-    expr: MIN(created_at)
 - name: main.ticket_events
-  description: Dundersign ticket events from the dbt canonical layer.
+  description: 'One row per field change recorded on a support ticket, such as an SLA policy or reply-time target.'
   source:
     location: dundersign.main.ticket_events
     columns:
@@ -927,18 +915,10 @@ datasets:
       datatype: TIMESTAMP
     - name: valid_ending_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
-  calculations:
-  - name: sla_policy
-    description: Sla policy.
-    expr: MAX(CASE WHEN field_name = 'sla_policy' THEN value END)
-  - name: target_minutes
-    description: Target minutes.
-    expr: "MAX(CASE WHEN field_name = 'first_reply_time' THEN CAST(REGEXP_EXTRACT(value, '\"minutes\": ([0-9]+)',
-      1) AS INT) END)"
 - name: main.tickets
-  description: Dundersign tickets from the dbt canonical layer.
+  description: 'One row per Zendesk support ticket.'
   source:
     location: dundersign.main.tickets
     columns:
@@ -976,29 +956,23 @@ datasets:
       datatype: TIMESTAMP
     - name: due_at
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
-  - name: open_tickets
-    description: Open tickets.
+  - name: open_ticket_count
+    description: 'Tickets that are not solved or closed.'
     expr: COUNT(CASE WHEN NOT status IN ('solved', 'closed') THEN 1 END)
-  - name: solved_tickets
-    description: Solved tickets.
+  - name: solved_ticket_count
+    description: 'Tickets whose status is `solved` or `closed`.'
     expr: COUNT(CASE WHEN status IN ('solved', 'closed') THEN 1 END)
   - name: ticket_count
-    description: Ticket count.
+    description: 'Tickets in the rows the query selects, in any status.'
     expr: COUNT(*)
-  - name: first_full
-    description: First full.
-    expr: DATE_TRUNC('MONTH', MIN(created_at)) + INTERVAL '1' MONTH
-  - name: last_partial
-    description: Last partial.
-    expr: DATE_TRUNC('MONTH', MAX(created_at))
-  - name: urgent_unresolved
-    description: Urgent unresolved.
+  - name: open_urgent_ticket_count
+    description: 'Urgent-priority tickets that are not solved or closed.'
     expr: COUNT(CASE WHEN NOT status IN ('solved', 'closed') AND priority = 'urgent' THEN 1 END)
 - name: main.users
-  description: Dundersign users from the dbt canonical layer.
+  description: 'One row per product login, including junk signups.'
   source:
     location: dundersign.main.users
     columns:
@@ -1040,14 +1014,15 @@ datasets:
       datatype: BIGINT
     - name: _fivetran_synced
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
-  - name: signups
-    description: Signups.
+  - name: user_count
+    description: 'Product users in the rows the query selects, junk signups included. Grouped by `created_at`, it
+      is signups.'
     expr: COUNT(*)
 - name: main.worker_histories
-  description: Dundersign worker histories from the dbt canonical layer.
+  description: 'One row per worker, with hire and termination dates.'
   source:
     location: dundersign.main.worker_histories
     columns:
@@ -1079,14 +1054,15 @@ datasets:
       datatype: VARCHAR
     - name: _fivetran_synced
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
   calculations:
-  - name: hires
-    description: Hires.
+  - name: worker_count
+    description: 'Workers in the rows the query selects, whether or not they have since left. Grouped by `hired_at`,
+      it is hires; no worker in this snapshot has been terminated.'
     expr: COUNT(*)
 - name: main.worker_positions
-  description: Dundersign worker positions from the dbt canonical layer.
+  description: 'One row per worker and position assignment.'
   source:
     location: dundersign.main.worker_positions
     columns:
@@ -1122,10 +1098,13 @@ datasets:
       datatype: VARCHAR
     - name: _fivetran_synced
       datatype: TIMESTAMP
-  key:
+  primary_key:
   - id
 - name: main_serving.daily_metrics
-  description: Dundersign daily metrics from the dbt serving layer.
+  description: 'One row per calendar date. Each column counts the things created that day: users by signup date,
+    documents, opportunities, subscriptions, and tickets by creation date, sessions by start date. A status column
+    such as `won_amount` or `tickets_resolved` reports today''s status of the things created that day, not what
+    happened on that day.'
   source:
     location: dundersign.main_serving.daily_metrics
     columns:
@@ -1169,117 +1148,102 @@ datasets:
       datatype: BIGINT
     - name: tickets_resolved
       datatype: BIGINT
-  key:
+  primary_key:
   - date
   calculations:
-  - name: won
-    description: Won.
+  - name: won_amount_by_created_date
+    description: 'Sum of `amount` on won opportunities, in US dollars, dated by when each opportunity was created
+      rather than when it closed. Use `main.opportunities.won_amount` with `close_at` for bookings by close date.'
     expr: SUM(won_amount)
-  - name: net_new_subs
-    description: Net new subs.
+  - name: surviving_subscriptions_started
+    description: 'Subscriptions created on the selected dates that are not canceled today. It is dated by creation,
+      so it is not net change for the period: a cancellation is subtracted from the day its subscription started,
+      not the day it was canceled.'
     expr: SUM(subscriptions_started) - SUM(canceled_subscriptions_started)
-  - name: pipeline_created
-    description: Pipeline created.
+  - name: pipeline_amount_created
+    description: 'Sum of `amount` on opportunities created on the selected dates, in US dollars, whatever their
+      stage today.'
     expr: SUM(pipeline_amount)
-  - name: first_full
-    description: First full.
-    expr: DATE_TRUNC('MONTH', MIN(date)) + INTERVAL '1' MONTH
-  - name: current_month
-    description: Current month.
-    expr: DATE_TRUNC('MONTH', MAX(date))
-  - name: active_users_metric
-    description: Active users metric.
+  - name: active_user_days
+    description: 'Sum of each day''s distinct active users over the selected dates. A user active on five days counts
+      five times, so this is user-days, not distinct users; use `main.sessions.active_user_count` for distinct users.'
     expr: SUM(active_users)
-  - name: docs_completed
-    description: Docs completed.
+  - name: documents_completed_by_created_date
+    description: 'Documents created on the selected dates that are completed today, dated by creation rather than
+      completion.'
     expr: SUM(documents_completed)
-  - name: tickets_created_metric
-    description: Tickets created metric.
+  - name: created_ticket_count
+    description: 'Support tickets created on the selected dates.'
     expr: SUM(tickets_created)
-  - name: resolution_rate
-    description: Resolution rate.
-    expr: ROUND(1.0 * SUM(tickets_resolved) / NULLIF(SUM(tickets_created), 0), 3)
-  - name: docs_per_user
-    description: Docs per user.
-    expr: ROUND(1.0 * SUM(documents_created) / NULLIF(SUM(active_users), 0), 2)
-  - name: rev_per_user
-    description: Rev per user.
-    expr: ROUND(1.0 * SUM(won_amount) / NULLIF(SUM(active_users), 0), 2)
-  - name: tickets_per_100_users
-    description: Tickets per 100 users.
-    expr: ROUND(100.0 * SUM(tickets_created) / NULLIF(SUM(active_users), 0), 2)
-  - name: rev_per_user_metric
-    description: Rev per user metric.
+  - name: created_ticket_resolution_rate
+    description: 'Share of the tickets created on the selected dates that are solved or closed today, from 0 to
+      1. It follows a creation cohort, so recent dates read low until their tickets are worked.'
+    expr: 1.0 * SUM(tickets_resolved) / NULLIF(SUM(tickets_created), 0)
+  - name: documents_per_active_user_day
+    description: 'Documents created divided by active user-days over the selected dates: documents per user per
+      active day, not per distinct user.'
+    expr: 1.0 * SUM(documents_created) / NULLIF(SUM(active_users), 0)
+  - name: won_amount_per_active_user_day
+    description: 'Won amount (dated by opportunity creation) divided by active user-days over the selected dates,
+      in US dollars. The denominator is user-days, not distinct users or customers.'
     expr: 1.0 * SUM(won_amount) / NULLIF(SUM(active_users), 0)
-  - name: new_users_metric
-    description: New users metric.
+  - name: tickets_per_100_active_user_days
+    description: 'Tickets created per 100 active user-days over the selected dates. The denominator is user-days,
+      not distinct users.'
+    expr: 100.0 * SUM(tickets_created) / NULLIF(SUM(active_users), 0)
+  - name: signup_count
+    description: 'Product users created on the selected dates, junk signups included.'
     expr: SUM(new_users)
-  - name: paid_signups
-    description: Paid signups.
+  - name: paid_channel_signup_count
+    description: 'Users created on the selected dates whose signup source is the paid channel. It describes acquisition
+      channel, not whether the user pays.'
     expr: SUM(paid_signup_users)
-  - name: junk_signups_metric
-    description: Junk signups metric.
+  - name: junk_signup_count
+    description: 'Users created on the selected dates that are flagged as junk signups.'
     expr: SUM(junk_signups)
-  - name: legit_signups
-    description: Legit signups.
+  - name: genuine_signup_count
+    description: 'Users created on the selected dates that are not flagged as junk.'
     expr: SUM(new_users) - SUM(junk_signups)
-  - name: paid_rate
-    description: Paid rate.
+  - name: paid_channel_signup_share
+    description: 'Share of signups on the selected dates that came from the paid channel, from 0 to 1. Junk signups
+      are in the denominator.'
     expr: CAST(SUM(paid_signup_users) AS DOUBLE) / NULLIF(SUM(new_users), 0)
-  - name: junk_rate
-    description: Junk rate.
+  - name: junk_signup_share
+    description: 'Share of signups on the selected dates that are flagged as junk, from 0 to 1.'
     expr: CAST(SUM(junk_signups) AS DOUBLE) / NULLIF(SUM(new_users), 0)
-  - name: genuine_signups
-    description: Genuine signups.
-    expr: SUM(new_users - junk_signups)
-  - name: documents
-    description: Documents.
+  - name: created_document_count
+    description: 'Documents created on the selected dates, in any status.'
     expr: SUM(documents_created)
-  - name: tickets_resolved_metric
-    description: Tickets resolved metric.
+  - name: created_tickets_resolved
+    description: 'Tickets created on the selected dates that are solved or closed today, dated by creation rather
+      than resolution.'
     expr: SUM(tickets_resolved)
-  - name: tickets_unresolved
-    description: Tickets unresolved.
+  - name: created_tickets_unresolved
+    description: 'Tickets created on the selected dates that are not yet solved or closed.'
     expr: SUM(tickets_created - tickets_resolved)
-  - name: last_date
-    description: Last date.
-    expr: MAX(date)
-  - name: end_month
-    description: End month.
-    expr: CAST(DATE_TRUNC('QUARTER', MAX(date) + 1) AS DATE)
-  - name: total_sessions
-    description: Total sessions.
+  - name: session_count
+    description: 'Product sessions started on the selected dates.'
     expr: SUM(sessions)
   - name: avg_daily_active_users
-    description: Avg daily active users.
-    expr: ROUND(AVG(active_users))
-  - name: avg_session_minutes_metric
-    description: Avg session minutes metric.
-    expr: ROUND(AVG(avg_session_minutes), 1)
-  - name: avg_pages_per_session
-    description: Avg pages per session.
-    expr: ROUND(AVG(avg_pages), 1)
-  - name: avg_won
-    description: Avg won.
-    expr: CAST(AVG(won_amount) AS DOUBLE)
-  - name: total_won
-    description: Total won.
-    expr: CAST(SUM(won_amount) AS DOUBLE)
-  - name: best_day_amount
-    description: Best day amount.
-    expr: CAST(MAX(won_amount) AS DOUBLE)
-  - name: weekday_avg
-    description: Weekday avg.
-    expr: CAST(AVG(won_amount) FILTER(WHERE NOT ISODOW(date) IN (6, 7)) AS DOUBLE)
-  - name: weekend_avg
-    description: Weekend avg.
-    expr: CAST(AVG(won_amount) FILTER(WHERE ISODOW(date) IN (6, 7)) AS DOUBLE)
-  - name: canceled
-    description: Canceled.
+    description: 'Mean of each day''s distinct active users over the selected dates: average DAU. Each date counts
+      once.'
+    expr: AVG(active_users)
+  - name: avg_daily_won_amount_by_created_date
+    description: 'Mean per day of won opportunity amount, in US dollars, dated by opportunity creation. Days with
+      no won amount count as zero.'
+    expr: AVG(won_amount)
+  - name: avg_weekday_won_amount_by_created_date
+    description: 'Mean per day of won opportunity amount across the Mondays to Fridays selected, in US dollars,
+      dated by opportunity creation.'
+    expr: AVG(won_amount) FILTER(WHERE NOT ISODOW(date) IN (6, 7))
+  - name: avg_weekend_won_amount_by_created_date
+    description: 'Mean per day of won opportunity amount across the Saturdays and Sundays selected, in US dollars,
+      dated by opportunity creation.'
+    expr: AVG(won_amount) FILTER(WHERE ISODOW(date) IN (6, 7))
+  - name: canceled_subscriptions_by_start_date
+    description: 'Subscriptions created on the selected dates that are canceled today. It is dated by when the subscription
+      started, not when it was canceled; use `main.subscriptions` with `canceled_at` for cancellations in a period.'
     expr: SUM(canceled_subscriptions_started)
-  - name: value
-    description: Value.
+  - name: started_subscription_count
+    description: 'Subscriptions created on the selected dates, whatever their status today.'
     expr: SUM(subscriptions_started)
-  - name: value_metric
-    description: Value metric.
-    expr: -SUM(canceled_subscriptions_started)

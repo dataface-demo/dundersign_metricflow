@@ -177,10 +177,10 @@ charts:
 
   data_note:
     type: callout
-    title: Every application here is closed out
+    title: Nearly every application here is closed out
     message: >
-      Every req in this dataset is closed, so every application resolved to
-      either "hired" or "rejected"; none are still in flight. Read the funnel
+      All but one req in this dataset is closed, so nearly every application resolved to either "hired" or "rejected";
+      four are still in flight. Read the funnel
       as historical throughput, not a live snapshot.
 
   source_mix_bar:

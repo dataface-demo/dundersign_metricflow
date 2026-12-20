@@ -10,120 +10,56 @@ variables:
 queries:
   headline_kpis:
     sql: |
-      WITH anchor AS (
-        SELECT
-          AGG(as_of) AS as_of
+      WITH anchor AS (SELECT MAX(started_at) AS as_of FROM main.sessions),
+      cohort AS (
+        SELECT id AS user_id, date_trunc('month', created_at) AS cohort_month
+        FROM main.users WHERE NOT is_junk AND {{ filter_date_range('created_at', date_range) }}
+      ),
+      sizes AS (SELECT cohort_month, COUNT(*) AS cohort_size FROM cohort GROUP BY 1),
+      months AS (SELECT unnest(generate_series(0, 8)) AS months_since),
+      grid AS (
+        SELECT s.cohort_month, s.cohort_size, m.months_since,
+               s.cohort_month + INTERVAL '1 month' * m.months_since AS checkpoint_month
+        FROM sizes s CROSS JOIN months m
+      ),
+      activity AS (
+        SELECT DISTINCT user_id, date_trunc('month', started_at) AS active_month
         FROM main.sessions
-      ), cohort AS (
-        SELECT
-          id AS user_id,
-          DATE_TRUNC('MONTH', created_at) AS cohort_month
-        FROM main.users
-        WHERE
-          NOT is_junk AND {{ filter_date_range('created_at', date_range) }}
-      ), sizes AS (
-        SELECT
-          cohort_month,
-          COUNT(*) AS cohort_size
-        FROM cohort
-        GROUP BY
-          1
-      ), months AS (
-        SELECT
-          UNNEST(GENERATE_SERIES(0, 8)) AS months_since
-      ), grid AS (
-        SELECT
-          s.cohort_month,
-          s.cohort_size,
-          m.months_since,
-          s.cohort_month + INTERVAL '1' MONTH * m.months_since AS checkpoint_month
-        FROM sizes AS s
-        CROSS JOIN months AS m
-      ), activity AS (
-        SELECT DISTINCT
-          user_id,
-          DATE_TRUNC('MONTH', started_at) AS active_month
-        FROM main.sessions
-      ), retained AS (
-        SELECT
-          g.cohort_month,
-          g.months_since,
-          g.cohort_size,
-          COUNT(DISTINCT a.user_id) AS active_users
-        FROM grid AS g
-        CROSS JOIN anchor AS an
-        JOIN cohort AS c
-          ON c.cohort_month = g.cohort_month
-        LEFT JOIN activity AS a
-          ON a.user_id = c.user_id AND a.active_month = g.checkpoint_month
-        WHERE
-          g.checkpoint_month <= an.as_of
-        GROUP BY
-          1,
-          2,
-          3
+      ),
+      retained AS (
+        SELECT g.cohort_month, g.months_since, g.cohort_size,
+               COUNT(DISTINCT a.user_id) AS active_users
+        FROM grid g
+        CROSS JOIN anchor an
+        JOIN cohort c ON c.cohort_month = g.cohort_month
+        LEFT JOIN activity a ON a.user_id = c.user_id AND a.active_month = g.checkpoint_month
+        WHERE g.checkpoint_month <= an.as_of
+        GROUP BY 1, 2, 3
       )
       SELECT
-        (
-          SELECT
-            COUNT(DISTINCT user_id)
-          FROM main.sessions
-        ) AS total_active_users,
-        (
-          SELECT
-            ROUND(1.0 * SUM(active_users) / SUM(cohort_size), 4)
-          FROM retained
-          WHERE
-            months_since = 1
-        ) AS month1_retention_pct,
-        (
-          SELECT
-            ROUND(1.0 * SUM(active_users) / SUM(cohort_size), 4)
-          FROM retained
-          WHERE
-            months_since = 3
-        ) AS month3_retention_pct,
-        (
-          SELECT
-            ROUND(1.0 * COUNT(*) / COUNT(DISTINCT user_id), 1)
-          FROM main.sessions
-        ) AS avg_sessions_per_user
+        (SELECT COUNT(DISTINCT user_id) FROM main.sessions) AS total_active_users,
+        (SELECT ROUND(1.0 * SUM(active_users) / SUM(cohort_size), 4)
+           FROM retained WHERE months_since = 1) AS month1_retention_pct,
+        (SELECT ROUND(1.0 * SUM(active_users) / SUM(cohort_size), 4)
+           FROM retained WHERE months_since = 3) AS month3_retention_pct,
+        (SELECT ROUND(1.0 * COUNT(*) / COUNT(DISTINCT user_id), 1) FROM main.sessions) AS avg_sessions_per_user
 
   retention_grid:
     sql: |
-      WITH anchor AS (
-        SELECT
-          AGG(as_of) AS as_of
-        FROM main.sessions
-      ), cohort AS (
-        SELECT
-          id AS user_id,
-          DATE_TRUNC('MONTH', created_at) AS cohort_month
-        FROM main.users
-        WHERE
-          NOT is_junk AND {{ filter_date_range('created_at', date_range) }}
-      ), sizes AS (
-        SELECT
-          cohort_month,
-          COUNT(*) AS cohort_size
-        FROM cohort
-        GROUP BY
-          1
-      ), months AS (
-        SELECT
-          UNNEST(GENERATE_SERIES(0, 8)) AS months_since
-      ), grid AS (
-        SELECT
-          s.cohort_month,
-          s.cohort_size,
-          m.months_since,
-          s.cohort_month + INTERVAL '1' MONTH * m.months_since AS checkpoint_month
-        FROM sizes AS s
-        CROSS JOIN months AS m
-      ), activity AS (
-        SELECT DISTINCT
-          user_id,
-          DATE_TRUNC('MONTH', started_at) AS active_month
+      WITH anchor AS (SELECT MAX(started_at) AS as_of FROM main.sessions),
+      cohort AS (
+        SELECT id AS user_id, date_trunc('month', created_at) AS cohort_month
+        FROM main.users WHERE NOT is_junk AND {{ filter_date_range('created_at', date_range) }}
+      ),
+      sizes AS (SELECT cohort_month, COUNT(*) AS cohort_size FROM cohort GROUP BY 1),
+      months AS (SELECT unnest(generate_series(0, 8)) AS months_since),
+      grid AS (
+        SELECT s.cohort_month, s.cohort_size, m.months_since,
+               s.cohort_month + INTERVAL '1 month' * m.months_since AS checkpoint_month
+        FROM sizes s CROSS JOIN months m
+      ),
+      activity AS (
+        SELECT DISTINCT user_id, date_trunc('month', started_at) AS active_month
         FROM main.sessions
       )
       SELECT
@@ -132,21 +68,13 @@ queries:
         g.cohort_size,
         COUNT(DISTINCT a.user_id) AS active_users,
         ROUND(1.0 * COUNT(DISTINCT a.user_id) / g.cohort_size, 4) AS pct_active
-      FROM grid AS g
-      CROSS JOIN anchor AS an
-      JOIN cohort AS c
-        ON c.cohort_month = g.cohort_month
-      LEFT JOIN activity AS a
-        ON a.user_id = c.user_id AND a.active_month = g.checkpoint_month
-      WHERE
-        g.checkpoint_month <= an.as_of
-      GROUP BY
-        1,
-        2,
-        3
-      ORDER BY
-        1,
-        2
+      FROM grid g
+      CROSS JOIN anchor an
+      JOIN cohort c ON c.cohort_month = g.cohort_month
+      LEFT JOIN activity a ON a.user_id = c.user_id AND a.active_month = g.checkpoint_month
+      WHERE g.checkpoint_month <= an.as_of
+      GROUP BY 1, 2, 3
+      ORDER BY 1, 2
     formats:
       pct_active: percent_whole
 
@@ -154,7 +82,7 @@ queries:
     sql: |
       SELECT
         DATE_TRUNC('MONTH', started_at) AS month,
-        AGG(active_users) AS active_users
+        AGG(active_user_count) AS active_users
       FROM main.sessions
       GROUP BY
         1
@@ -185,74 +113,41 @@ queries:
 
   cohort_summary:
     sql: |
-      WITH anchor AS (
-        SELECT
-          AGG(as_of) AS as_of
+      WITH anchor AS (SELECT MAX(started_at) AS as_of FROM main.sessions),
+      cohort AS (
+        SELECT id AS user_id, date_trunc('month', created_at) AS cohort_month
+        FROM main.users WHERE NOT is_junk AND {{ filter_date_range('created_at', date_range) }}
+      ),
+      sizes AS (SELECT cohort_month, COUNT(*) AS cohort_size FROM cohort GROUP BY 1),
+      months AS (SELECT unnest(generate_series(0, 6)) AS months_since),
+      grid AS (
+        SELECT s.cohort_month, s.cohort_size, m.months_since,
+               s.cohort_month + INTERVAL '1 month' * m.months_since AS checkpoint_month
+        FROM sizes s CROSS JOIN months m
+      ),
+      activity AS (
+        SELECT DISTINCT user_id, date_trunc('month', started_at) AS active_month
         FROM main.sessions
-      ), cohort AS (
-        SELECT
-          id AS user_id,
-          DATE_TRUNC('MONTH', created_at) AS cohort_month
-        FROM main.users
-        WHERE
-          NOT is_junk AND {{ filter_date_range('created_at', date_range) }}
-      ), sizes AS (
-        SELECT
-          cohort_month,
-          COUNT(*) AS cohort_size
-        FROM cohort
-        GROUP BY
-          1
-      ), months AS (
-        SELECT
-          UNNEST(GENERATE_SERIES(0, 6)) AS months_since
-      ), grid AS (
-        SELECT
-          s.cohort_month,
-          s.cohort_size,
-          m.months_since,
-          s.cohort_month + INTERVAL '1' MONTH * m.months_since AS checkpoint_month
-        FROM sizes AS s
-        CROSS JOIN months AS m
-      ), activity AS (
-        SELECT DISTINCT
-          user_id,
-          DATE_TRUNC('MONTH', started_at) AS active_month
-        FROM main.sessions
-      ), retained AS (
-        SELECT
-          g.cohort_month,
-          g.months_since,
-          g.cohort_size,
-          1.0 * COUNT(DISTINCT a.user_id) / g.cohort_size AS pct_active
-        FROM grid AS g
-        CROSS JOIN anchor AS an
-        JOIN cohort AS c
-          ON c.cohort_month = g.cohort_month
-        LEFT JOIN activity AS a
-          ON a.user_id = c.user_id AND a.active_month = g.checkpoint_month
-        WHERE
-          g.checkpoint_month <= an.as_of
-        GROUP BY
-          1,
-          2,
-          3
+      ),
+      retained AS (
+        SELECT g.cohort_month, g.months_since, g.cohort_size,
+               1.0 * COUNT(DISTINCT a.user_id) / g.cohort_size AS pct_active
+        FROM grid g
+        CROSS JOIN anchor an
+        JOIN cohort c ON c.cohort_month = g.cohort_month
+        LEFT JOIN activity a ON a.user_id = c.user_id AND a.active_month = g.checkpoint_month
+        WHERE g.checkpoint_month <= an.as_of
+        GROUP BY 1, 2, 3
       )
       SELECT
         cohort_month,
         cohort_size,
-        MAX(pct_active) FILTER(WHERE
-          months_since = 1) AS month1_pct,
-        MAX(pct_active) FILTER(WHERE
-          months_since = 3) AS month3_pct,
-        MAX(pct_active) FILTER(WHERE
-          months_since = 6) AS month6_pct
+        MAX(pct_active) FILTER (WHERE months_since = 1) AS month1_pct,
+        MAX(pct_active) FILTER (WHERE months_since = 3) AS month3_pct,
+        MAX(pct_active) FILTER (WHERE months_since = 6) AS month6_pct
       FROM retained
-      GROUP BY
-        cohort_month,
-        cohort_size
-      ORDER BY
-        cohort_month DESC
+      GROUP BY cohort_month, cohort_size
+      ORDER BY cohort_month DESC
 
 charts:
   k_total_active:

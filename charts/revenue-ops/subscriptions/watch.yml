@@ -13,8 +13,8 @@ queries:
     sql: |
       WITH counts AS (
         SELECT
-          AGG(canceled_count) AS canceled_count,
-          AGG(active_subs) AS total_count
+          AGG(canceled_subscription_count) AS canceled_count,
+          AGG(subscription_count) AS total_count
         FROM main.subscriptions
       ), windows AS (
         SELECT
@@ -64,7 +64,7 @@ queries:
           s.status = 'active'
       ), net AS (
         SELECT
-          AGG(net_new_subs) AS net_30d
+          AGG(surviving_subscriptions_started) AS net_30d
         FROM main_serving.daily_metrics
         WHERE
           date > (
@@ -87,7 +87,7 @@ queries:
     sql: |
       SELECT
         DATE_TRUNC('MONTH', date) AS month,
-        AGG(canceled) AS canceled
+        AGG(canceled_subscriptions_by_start_date) AS canceled
       FROM main_serving.daily_metrics
       WHERE
         {{ filter_date_range('date', date_range) }}
@@ -101,7 +101,7 @@ queries:
       SELECT
         DATE_TRUNC('MONTH', date) AS month,
         'New subscriptions' AS metric,
-        AGG(value) AS value
+        AGG(started_subscription_count) AS value
       FROM main_serving.daily_metrics
       WHERE
         {{ filter_date_range('date', date_range) }}
@@ -111,7 +111,7 @@ queries:
       SELECT
         DATE_TRUNC('MONTH', date) AS month,
         'Canceled' AS metric,
-        AGG(value_metric) AS value
+        -AGG(canceled_subscriptions_by_start_date) AS value
       FROM main_serving.daily_metrics
       WHERE
         {{ filter_date_range('date', date_range) }}
@@ -126,7 +126,7 @@ queries:
       SELECT
         DAYNAME(date) AS weekday,
         DAYOFWEEK(date) AS wd_num,
-        AGG(canceled) AS canceled
+        AGG(canceled_subscriptions_by_start_date) AS canceled
       FROM main_serving.daily_metrics
       WHERE
         {{ filter_date_range('date', date_range) }}
@@ -146,7 +146,7 @@ queries:
           THEN 'Annual'
           ELSE price_id
         END AS plan,
-        AGG(active_subs) AS subs
+        AGG(active_subscription_count) AS subs
       FROM main.subscriptions
       WHERE
         status = 'active'
@@ -208,7 +208,7 @@ charts:
         format: currency_whole
 
   net_30d_kpi:
-    label: Net New Subscribers, 30d
+    label: Started in 30d and Not Canceled
     query: kpis
     type: kpi
     value: net_30d
@@ -217,8 +217,8 @@ charts:
         format: delta
 
   churn_trend_area:
-    title: Monthly Cancellations
-    notes: "Subscriptions canceled per month: the trend line for churn momentum."
+    title: Cancellations by Subscription Start Month
+    notes: "Canceled subscriptions by the month each one started: the trend line for churn momentum."
     query: monthly_churn
     type: area
     x: month
@@ -227,7 +227,7 @@ charts:
 
   gross_net_bar:
     title: New Subscriptions vs. Canceled
-    notes: New subscriptions added each month against cancellations (shown below zero).
+    notes: New subscriptions added each month against those of them since canceled (shown below zero).
     query: gross_net_monthly
     type: bar
     x: month
@@ -236,8 +236,8 @@ charts:
     y_label: Subscriptions
 
   weekday_bar:
-    title: Cancellations by Day of Week
-    notes: All-time cancellation counts bucketed by day of week.
+    title: Cancellations by Subscription Start Weekday
+    notes: All-time canceled subscriptions bucketed by the weekday each one started.
     query: weekday_churn
     type: bar
     x: weekday
@@ -288,7 +288,7 @@ rows:
   - width: "58%"
     title: Reading the cancellation trend
     text: >
-      Cancellations run from none to a handful of subscriptions a month
+      Cancellations, counted in the month each subscription started, run from none to a handful a month
       with no clean month-over-month pattern, so read the trend rather than
       any single month. The newest month is always still in progress, and its
       bar will keep filling in.
