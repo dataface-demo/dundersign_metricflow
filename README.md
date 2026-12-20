@@ -191,6 +191,29 @@ fragments before dbt Charts can read them. Upstream `metricflow-sql` 0.7.0 inclu
 converters; see the [migration instructions](https://docs.dbtcharts.com/sources/#existing-dbt-semantic-models-and-metrics).
 dbt Charts does not automatically read legacy definitions unchanged.
 
+## Warehouse verification
+
+The included project and all 51 boards run on DuckDB. Additional read-only checks
+used the existing faketran Dundersign tables on four live warehouses, with
+unreleased dbt Charts source, MetricFlow SQL 0.7.0, and SQLGlot 30.40.0. The
+Snowflake and Redshift integration fixes used by those checks are not included in
+the dbt Charts 0.13.0 pin above; that pin runs the DuckDB example. The checks covered keys, relationships,
+individual metrics, native SQL comparisons, the billing and sales queries,
+nondefault filters, required-bundle rejection, and legacy conversion.
+
+| Warehouse | Result | Limit |
+|---|---|---|
+| Snowflake | 225 checks pass with a Snowflake-dialect bundle | Author the bundle in Snowflake's dialect; changing table locations in the DuckDB bundle is insufficient. |
+| Databricks | 225 checks pass | The 49 copied boards were not ported or run there. |
+| BigQuery | 222 checks pass, 3 fail | The two `MEDIAN` metrics and their comparison fail because BigQuery has no `MEDIAN` aggregate. |
+| Redshift | 222 checks pass, 3 fail | The two `ISODOW` metrics and their comparison compile to unsupported `dayofweek_iso`. |
+
+The live tables are a newer faketran snapshot than the included DuckDB file;
+comparisons use native SQL on the same live rows. Passing metric execution checks
+does not establish numeric parity for every metric. The harness separately compares
+representative semantic queries with independent native SQL. It does not establish
+that all 49 copied DuckDB boards run on these warehouses.
+
 ## Explore and change it
 
 - Change a metric's `expr` in `semantics/business.yaml` or
@@ -211,3 +234,9 @@ boards show the same business history on every machine.
 
 Our example code, models, board YAML, and synthetic data are available under the
 [Apache License 2.0](LICENSE). Installed dependencies retain their own licenses.
+
+## Contributing
+
+This repository is an automatically generated mirror. Maintainers make changes in
+`fivetran/dataface`, under `examples/dundersign_metricflow`; the next sync overwrites
+direct edits here. Please open an issue in this public repository to request changes.

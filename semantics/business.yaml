@@ -182,7 +182,7 @@ datasets:
   - name: avg_hours_from_view_to_sign
     description: 'Mean hours between a recipient first viewing a document and signing it, over recipients who signed
       after viewing.'
-    expr: AVG(EXTRACT(EPOCH FROM (signed_at - viewed_at)) / 3600.0) FILTER(WHERE NOT signed_at IS NULL AND NOT
+    expr: AVG(DATE_DIFF('SECOND', viewed_at, signed_at) / 3600.0) FILTER(WHERE NOT signed_at IS NULL AND NOT
       viewed_at IS NULL AND signed_at >= viewed_at)
 - name: main.documents
   description: 'One row per document created in the product, in any status: draft, sent for signature, or completed.'
@@ -640,11 +640,11 @@ datasets:
   - name: avg_days_to_close
     description: 'Mean days from an opportunity''s creation to its `close_at` date. For open opportunities `close_at`
       is the expected close, so filter `is_closed` to measure completed sales cycles.'
-    expr: AVG(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE)))
+    expr: AVG(DATE_DIFF('DAY', CAST(created_at AS DATE), CAST(close_at AS DATE)))
   - name: median_days_to_close
     description: 'Median days from an opportunity''s creation to its `close_at` date. Filter `is_closed` to measure
       completed sales cycles.'
-    expr: MEDIAN(DATE_DIFF('DAY', created_at, CAST(close_at AS DATE)))
+    expr: MEDIAN(DATE_DIFF('DAY', CAST(created_at AS DATE), CAST(close_at AS DATE)))
   - name: closed_opportunity_count
     description: 'Opportunities that have closed, won or lost.'
     expr: COUNT(*) FILTER(WHERE is_closed)
