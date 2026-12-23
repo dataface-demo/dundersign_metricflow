@@ -1,7 +1,7 @@
 packages:
   - name: salesforce
     package: fivetran/salesforce
-    version: 2.6.0
+    version: 2.6.1
   - name: stripe
     package: fivetran/stripe
     version: 1.12.0
